@@ -107,5 +107,5 @@ func (gm *GoMode) PageLineCount() int {
 // ShowTrailingWhitespace: gofmt removes trailing whitespace, so any that is
 // left is a mistake worth showing.
 func (gm *GoMode) ShowTrailingWhitespace() bool {
-	return true
+	return false
 }

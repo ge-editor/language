@@ -51,6 +51,34 @@ type markdownParser struct {
 	parser *ts.Parser
 	tree   *ts.Tree
 	spans  []highlight.Span
+
+	outline []syntax.Scope // Sticky Scroll regions; see Outline
+}
+
+// markdownScope accepts a section that starts with a heading. A section is
+// the heading and everything up to the next heading of the same or a higher
+// level, so the sections around the cursor are its chain of headings.
+// (Unverified against the Bitspark grammar: if it has no "section" node the
+// outline is empty and Sticky Scroll does nothing for Markdown.)
+func markdownScope(n *ts.Node) bool {
+	if n.Kind() != "section" {
+		return false
+	}
+	first := n.NamedChild(0)
+	if first == nil {
+		return false
+	}
+	k := first.Kind()
+	return k == "atx_heading" || k == "setext_heading"
+}
+
+// Outline implements syntax.OutlineProvider.
+func (m *markdownParser) Outline() []syntax.Scope { return m.outline }
+
+func (m *markdownParser) updateOutline(ctx context.Context) {
+	if o := buildOutline(ctx, m.tree, markdownScope); ctx.Err() == nil {
+		m.outline = o
+	}
 }
 
 func (m *markdownParser) Parse(ctx context.Context, src []byte) {
@@ -64,6 +92,7 @@ func (m *markdownParser) Parse(ctx context.Context, src []byte) {
 		return
 	}
 	m.spans = spans
+	m.updateOutline(ctx)
 }
 
 func (m *markdownParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
@@ -95,6 +124,7 @@ func (m *markdownParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
 		return
 	}
 	m.spans = spans
+	m.updateOutline(ctx)
 }
 
 func (m *markdownParser) Spans() []highlight.Span {

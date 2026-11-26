@@ -76,6 +76,21 @@ type goParser struct {
 	parser *ts.Parser
 	tree   *ts.Tree // nil until the first Parse
 	spans  []highlight.Span
+
+	outline []syntax.Scope // Sticky Scroll regions; see Outline
+}
+
+// goScopes are the Go nodes whose first row Sticky Scroll keeps on screen.
+// Function literals and the members of a struct or interface are left out.
+var goScopes = kindIn("function_declaration", "method_declaration", "type_spec")
+
+// Outline implements syntax.OutlineProvider.
+func (g *goParser) Outline() []syntax.Scope { return g.outline }
+
+func (g *goParser) updateOutline(ctx context.Context) {
+	if o := buildOutline(ctx, g.tree, goScopes); ctx.Err() == nil {
+		g.outline = o
+	}
 }
 
 func (g *goParser) Parse(ctx context.Context, src []byte) {
@@ -89,6 +104,7 @@ func (g *goParser) Parse(ctx context.Context, src []byte) {
 		return
 	}
 	g.spans = spans
+	g.updateOutline(ctx)
 }
 
 func (g *goParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
@@ -117,6 +133,7 @@ func (g *goParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
 		return
 	}
 	g.spans = spans
+	g.updateOutline(ctx)
 }
 
 func (g *goParser) Spans() []highlight.Span { return g.spans }
