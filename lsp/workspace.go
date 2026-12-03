@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -159,6 +160,10 @@ type server struct {
 
 	ready chan struct{} // closed when Initialize finished (successfully or not)
 	err   error         // initialize failure; valid after ready is closed
+
+	// The completion trigger characters, read from the capabilities once
+	// the server is ready (see Manager.CompletionTriggerCharacters).
+	triggers atomic.Pointer[[]string]
 }
 
 func serverKey(cfg ServerConfig) string {

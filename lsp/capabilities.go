@@ -72,6 +72,11 @@ func defaultClientCapabilities() map[string]any {
 					"snippetSupport":      false,
 					"insertReplaceSupport": false,
 					"documentationFormat": []string{"plaintext"},
+					// The documentation of an item may come later, by
+					// completionItem/resolve (see Manager.ResolveCompletion).
+					"resolveSupport": map[string]any{
+						"properties": []string{"documentation", "detail"},
+					},
 				},
 			},
 		},
@@ -171,6 +176,32 @@ func (s ServerCapabilities) HasDefinition() bool { return providerEnabled(s.Defi
 func (s ServerCapabilities) HasReferences() bool { return providerEnabled(s.ReferencesProvider) }
 func (s ServerCapabilities) HasRename() bool { return providerEnabled(s.RenameProvider) }
 func (s ServerCapabilities) HasCompletion() bool { return providerEnabled(s.CompletionProvider) }
+
+// CompletionOptions returns what completionProvider announces: the
+// characters that start completion when typed, and whether the server
+// fills in the details of an item (its documentation) on
+// completionItem/resolve. Zero when the server announces neither (or
+// `true`, which says only that it completes).
+func (s ServerCapabilities) CompletionOptions() (triggerCharacters []string, resolveProvider bool) {
+	raw := bytes.TrimSpace(s.CompletionProvider)
+	if len(raw) == 0 || raw[0] != '{' {
+		return nil, false
+	}
+	var opts struct {
+		TriggerCharacters []string `json:"triggerCharacters"`
+		ResolveProvider   bool     `json:"resolveProvider"`
+	}
+	if json.Unmarshal(raw, &opts) != nil {
+		return nil, false
+	}
+	for _, c := range opts.TriggerCharacters {
+		if c != "" {
+			triggerCharacters = append(triggerCharacters, c)
+		}
+	}
+	return triggerCharacters, opts.ResolveProvider
+}
+
 func (s ServerCapabilities) HasFormatting() bool { return providerEnabled(s.DocumentFormattingProvider) }
 
 func (s ServerCapabilities) HasCodeAction() bool { return providerEnabled(s.CodeActionProvider) }
