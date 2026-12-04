@@ -1,7 +1,6 @@
 package mode
 
 import (
-	"go/format"
 	"path/filepath"
 	"strings"
 
@@ -15,8 +14,8 @@ import (
 func NewOrgMode() lang.Mode {
 	return &OrgMode{
 		exts:      []string{".org"},
-		tabWidth:  4,
-		isSoftTab: false,
+		tabWidth:  8,
+		isSoftTab: true,
 	}
 }
 
@@ -41,17 +40,19 @@ func (org *OrgMode) HasMatchingExtension(filePath string) bool {
 	return false
 }
 
-// Formats source code
+// Formatting returns source as it is: Org has no formatter.
 func (org *OrgMode) Formatting(source []byte) ([]byte, error) {
-	return format.Source(source)
+	return source, nil
 }
 
 func (org *OrgMode) IsFormattingBeforeSave() bool {
-	return true
+	return false
 }
 
+// GetDefaultTabWidth is 8, as Org requires (the indentation of lists and
+// blocks is counted with tabs of 8).
 func (org *OrgMode) GetDefaultTabWidth() int {
-	return 4
+	return 8
 }
 func (org *OrgMode) GetTabWidth() int {
 	return org.tabWidth
@@ -61,7 +62,7 @@ func (org *OrgMode) SetTabWidth(tabWidth int) {
 }
 
 func (org *OrgMode) GetDefaultSoftTab() bool {
-	return false // Hard TAB
+	return true // spaces, as Org writes its indentation
 }
 func (org *OrgMode) GetSoftTab() bool {
 	return org.isSoftTab

@@ -62,9 +62,15 @@ func flattenSpans(spans []highlight.Span) []highlight.Span {
 
 	out := spans[:0:0] //nolint:gocritic // intentional: build a fresh non-overlapping slice
 	for _, s := range spans {
+		if !less(s.Start, s.End) {
+			continue // empty (a MISSING node of the error recovery): it colors nothing
+		}
 		if n := len(out); n > 0 {
 			last := &out[n-1]
-			if !less(last.End, s.Start) { // s starts before last ends: overlap
+			// s starts before last ends: overlap. Spans that only touch
+			// (last ends where s starts: "<" and the tag name of HTML) do
+			// not overlap, and both are kept.
+			if less(s.Start, last.End) {
 				if !less(s.End, last.End) {
 					continue // s does not narrow the overlap; keep last
 				}
