@@ -3,14 +3,8 @@
 package treesitter
 
 import (
-	"os"
-
 	ts "github.com/tree-sitter/go-tree-sitter"
 )
-
-// useResetAfterCancel brings back the old behaviour (Parser.Reset after a
-// cancelled parse) for A/B comparison. GE_TS_RESET=1
-var useResetAfterCancel = os.Getenv("GE_TS_RESET") != ""
 
 // recoverAfterCancel returns the parser to use after a parse was cancelled
 // (ParseWithOptions returned nil), and must be called with the parser that
@@ -30,18 +24,11 @@ var useResetAfterCancel = os.Getenv("GE_TS_RESET") != ""
 // Trees do not depend on the parser that produced them, so the parser's
 // current tree stays valid and is reused by the next parse.
 func recoverAfterCancel(p *ts.Parser, lang *ts.Language, name string) *ts.Parser {
-	if useResetAfterCancel {
-		p.Reset()
-		tracef("parser reset after cancelled parse (%s)", name)
-		return p
-	}
-
 	p.Close()
 	np := ts.NewParser()
 	if err := np.SetLanguage(lang); err != nil {
 		// The same language was accepted when the parser was first created.
 		panic("treesitter: SetLanguage(" + name + ") failed: " + err.Error())
 	}
-	tracef("parser renewed after cancelled parse (%s)", name)
 	return np
 }

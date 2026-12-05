@@ -98,6 +98,9 @@ func StartClient(opts Options) (*Client, error) {
 		cmd.Dir = opts.RootPath
 	}
 	cmd.Env = append(os.Environ(), opts.Server.Env...)
+	// The server and what it runs (go list, git ...) must not touch the
+	// terminal of the editor (see detachFromTerminal).
+	detachFromTerminal(cmd)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

@@ -103,6 +103,12 @@ type ManagerOptions struct {
 	// Logf receives server stderr and the Manager's own messages.
 	Logf func(format string, args ...any)
 
+	// OnServerError, if set, is told on the UI goroutine (through Dispatch)
+	// that a server could not be used: its initialize failed, or it exited
+	// although the Manager did not stop it. command is ServerConfig.Command.
+	// (A server that cannot be started at all is an error of Open.)
+	OnServerError func(command string, err error)
+
 	// InitTimeout bounds the initialize request. Default 30s.
 	InitTimeout time.Duration
 
@@ -118,6 +124,11 @@ type Manager struct {
 	servers  map[string]*server
 	sessions map[any]*session
 	closed   bool
+
+	// stopping is set by Shutdown before the servers are told to exit, so
+	// that their exit is not reported as unexpected. Read on the servers'
+	// goroutines.
+	stopping atomic.Bool
 
 	// byURI finds the session of a document for messages that name it by
 	// URI. Unlike the maps above it is read on the servers' read goroutines.
@@ -220,12 +231,54 @@ func (m *Manager) server(cfg ServerConfig) (*server, error) {
 
 		if err != nil {
 			m.logf("lsp: %s: %v", cfg.Command, err)
+			m.reportServerError(cfg.Command, fmt.Errorf("initialize: %w", err))
 			sctx, scancel := context.WithTimeout(context.Background(), 2*m.opts.ShutdownTimeout)
 			defer scancel()
 			_ = client.Shutdown(sctx)
+			return
+		}
+
+		// A server that goes away by itself is told (Shutdown sets
+		// stopping first).
+		<-client.Done()
+		if !m.stopping.Load() {
+			m.logf("lsp: %s exited unexpectedly", cfg.Command)
+			m.reportServerError(cfg.Command, errors.New("the server exited unexpectedly"))
 		}
 	}()
 	return srv, nil
+}
+
+// reportServerError tells OnServerError, on the UI goroutine. Any goroutine.
+func (m *Manager) reportServerError(command string, err error) {
+	if m.opts.OnServerError == nil {
+		return
+	}
+	m.opts.Dispatch(func() { m.opts.OnServerError(command, err) })
+}
+
+// ServerState describes the server for cfg in this Manager, for a status
+// display: "not started", "initializing", "running", "exited" or
+// "failed: <error>". UI goroutine only.
+func (m *Manager) ServerState(cfg ServerConfig) string {
+	srv, ok := m.servers[serverKey(cfg)]
+	if !ok {
+		return "not started"
+	}
+	select {
+	case <-srv.ready:
+	default:
+		return "initializing"
+	}
+	if srv.err != nil {
+		return "failed: " + srv.err.Error()
+	}
+	select {
+	case <-srv.client.Done():
+		return "exited"
+	default:
+		return "running"
+	}
 }
 
 // notify handles server notifications on the server's read goroutine: it
@@ -340,6 +393,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	m.closed = true
+	m.stopping.Store(true)
 
 	sessions := m.sessions
 	m.sessions = make(map[any]*session)

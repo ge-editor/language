@@ -14,9 +14,6 @@ package treesitter
 
 import (
 	"context"
-	"hash/crc32"
-	"time"
-	"unicode/utf8"
 
 	// tsmd "github.com/tree-sitter-grammars/tree-sitter-markdown/bindings/go"
 	tsmd "github.com/Bitspark/tree-sitter-markdown/bindings/go"
@@ -97,8 +94,6 @@ func (m *markdownParser) Parse(ctx context.Context, src []byte) {
 
 func (m *markdownParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
 	// gelog.Debug("syntax", "Edit", e)
-	tracef("edit start=%d old_end=%d new_end=%d row=%d col=%d len(src)=%d",
-		e.StartByte, e.OldEndByte, e.NewEndByte, e.StartRow, e.StartCol, len(src))
 
 	if m.tree == nil {
 		m.Parse(ctx, src)
@@ -147,41 +142,23 @@ func (m *markdownParser) parseWithCancel(
 	src []byte,
 	old *ts.Tree,
 ) *ts.Tree {
-	reuse := old
-	if dbgNoOld { // GE_TS_NOOLD
-		reuse = nil
-	}
-
-	// GE_TS_TRACE: the input is written before the parse starts so that it
-	// survives an abort inside the C runtime.
-	dumpInput(src)
-	tracef("parse start bytes=%d utf8=%t crc=%08x reuse_old=%t nocb=%t",
-		len(src), utf8.Valid(src), crc32.ChecksumIEEE(src), reuse != nil, dbgNoCB)
-	started := time.Now()
-
-	var t *ts.Tree
-	if dbgNoCB { // GE_TS_NOCB: no ProgressCallback, no read callback
-		t = m.parser.Parse(src, reuse)
-	} else {
-		read := func(offset int, _ ts.Point) []byte {
-			if offset < 0 || offset >= len(src) {
-				return nil
-			}
-			return src[offset:]
+	read := func(offset int, _ ts.Point) []byte {
+		if offset < 0 || offset >= len(src) {
+			return nil
 		}
-
-		t = m.parser.ParseWithOptions(read, reuse, &ts.ParseOptions{
-			ProgressCallback: func(_ ts.ParseState) bool {
-				select {
-				case <-ctx.Done():
-					return true
-				default:
-					return false
-				}
-			},
-		})
+		return src[offset:]
 	}
-	tracef("parse done took=%s tree=%t ctx_err=%v", time.Since(started), t != nil, ctx.Err())
+
+	t := m.parser.ParseWithOptions(read, old, &ts.ParseOptions{
+		ProgressCallback: func(_ ts.ParseState) bool {
+			select {
+			case <-ctx.Done():
+				return true
+			default:
+				return false
+			}
+		},
+	})
 
 	if t == nil {
 		// Cancelled (or failed). tree-sitter would resume this parse on the
