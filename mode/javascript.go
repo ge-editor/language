@@ -36,12 +36,15 @@ func (jm *JavaScriptMode) Name() string {
 
 // LSPLanguageID and LSPServer implement lsp.LanguageServerProvider.
 //
-// typescript-language-server serves JavaScript as well as TypeScript (it is a
-// front end of tsserver); install it with ESC x javascript-install-tools.
+// TypeScript 7 (the native port) is a language server itself: `tsc --lsp
+// --stdio`. With an older TypeScript, typescript-language-server serves
+// JavaScript (it is a front end of tsserver, which TypeScript 7 no longer
+// has). Which one is decided by the version of the tsc on PATH (see
+// javaScriptServer); install them with ESC x javascript-install-tools.
 func (jm *JavaScriptMode) LSPLanguageID() string { return "javascript" }
 
 func (jm *JavaScriptMode) LSPServer() lsp.ServerConfig {
-	return lsp.ServerConfig{Command: "typescript-language-server", Args: []string{"--stdio"}}
+	return javaScriptServer()
 }
 
 // javaScriptDelimiters: where the prose of a JavaScript file is. A template

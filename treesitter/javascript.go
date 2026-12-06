@@ -36,17 +36,26 @@ func init() {
 
 // NewJavaScriptParser is a syntax.Factory for JavaScript.
 func NewJavaScriptParser() syntax.Parser {
-	lang := ts.NewLanguage(tsjs.Language())
+	return newJavaScriptFamilyParser(ts.NewLanguage(tsjs.Language()), "javascript", javaScriptScopes)
+}
+
+// newJavaScriptFamilyParser is the parser of JavaScript and of the languages
+// whose grammar extends it (TypeScript, TSX: see typescript.go): the same
+// walk and coloring with another grammar. name labels a failure; scopes are
+// the nodes of Sticky Scroll.
+func newJavaScriptFamilyParser(lang *ts.Language, name string, scopes func(*ts.Node) bool) *javaScriptParser {
 	p := ts.NewParser()
 	if err := p.SetLanguage(lang); err != nil {
 		// See NewGoParser: only a packaging mistake can make this fail.
-		panic("treesitter: SetLanguage(javascript) failed: " + err.Error())
+		panic("treesitter: SetLanguage(" + name + ") failed: " + err.Error())
 	}
-	return &javaScriptParser{lang: lang, parser: p}
+	return &javaScriptParser{lang: lang, name: name, scopes: scopes, parser: p}
 }
 
 type javaScriptParser struct {
 	lang   *ts.Language
+	name   string              // of the grammar, for messages
+	scopes func(*ts.Node) bool // the nodes of Sticky Scroll
 	parser *ts.Parser
 	tree   *ts.Tree // nil until the first Parse
 	spans  []highlight.Span
@@ -68,7 +77,7 @@ var javaScriptScopes = kindIn(
 func (j *javaScriptParser) Outline() []syntax.Scope { return j.outline }
 
 func (j *javaScriptParser) updateOutline(ctx context.Context) {
-	if o := buildOutline(ctx, j.tree, javaScriptScopes); ctx.Err() == nil {
+	if o := buildOutline(ctx, j.tree, j.scopes); ctx.Err() == nil {
 		j.outline = o
 	}
 }
@@ -151,7 +160,7 @@ func (j *javaScriptParser) parseWithCancel(ctx context.Context, src []byte, old 
 	if t == nil {
 		// Cancelled (or failed): replace the parser, as the Go parser does
 		// (see recoverAfterCancel), and keep the tree we have.
-		j.parser = recoverAfterCancel(j.parser, j.lang, "javascript")
+		j.parser = recoverAfterCancel(j.parser, j.lang, j.name)
 		return old
 	}
 	return t

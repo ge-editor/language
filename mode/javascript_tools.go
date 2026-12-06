@@ -3,8 +3,9 @@ package mode
 import "github.com/ge-editor/gecore/lang"
 
 // javaScriptTools are the npm packages of the language server, as the
-// arguments of `npm install -g`. typescript-language-server needs the
-// typescript package (tsserver) next to it.
+// arguments of `npm install -g`. TypeScript 7 is the language server itself
+// (tsc --lsp); typescript-language-server serves an older TypeScript (it
+// needs the typescript package, tsserver, next to it). See javaScriptServer.
 var javaScriptTools = []string{
 	"typescript",
 	"typescript-language-server",

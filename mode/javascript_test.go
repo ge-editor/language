@@ -1,6 +1,9 @@
 package mode
 
 import (
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/ge-editor/gecore/lang"
@@ -37,9 +40,54 @@ func TestJavaScriptModeLanguageServer(t *testing.T) {
 	if p.LSPLanguageID() != "javascript" {
 		t.Errorf("LSPLanguageID = %q", p.LSPLanguageID())
 	}
-	cfg := p.LSPServer()
-	if cfg.Command != "typescript-language-server" || len(cfg.Args) != 1 || cfg.Args[0] != "--stdio" {
-		t.Errorf("LSPServer = %+v", cfg)
+	cases := []struct {
+		name    string
+		found   bool
+		version string
+		err     error
+		want    string
+	}{
+		{"no tsc", false, "", nil, "typescript-language-server --stdio"},
+		{"TypeScript 6", true, "Version 6.0.3\n", nil, "typescript-language-server --stdio"},
+		{"TypeScript 7", true, "Version 7.0.2\n", nil, "tsc --lsp --stdio"},
+		{"tsc fails", true, "", errors.New("exit 1"), "typescript-language-server --stdio"},
+	}
+	for i, c := range cases {
+		withTsc(t, fmt.Sprint(i), c.found, c.version, c.err)
+		cfg := p.LSPServer()
+		if got := strings.Join(append([]string{cfg.Command}, cfg.Args...), " "); got != c.want {
+			t.Errorf("%s: LSPServer = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// withTsc makes the tsc on PATH as given (key tells one installation from
+// another) for the rest of the test.
+func withTsc(t *testing.T, key string, found bool, version string, err error) {
+	t.Helper()
+	oldFile, oldVersion := tscFile, tscVersionOutput
+	t.Cleanup(func() { tscFile, tscVersionOutput = oldFile, oldVersion })
+	tscFile = func() (string, bool) { return "tsc" + key, found }
+	tscVersionOutput = func() (string, error) { return version, err }
+}
+
+func TestTscProbeIsCached(t *testing.T) {
+	runs := 0
+	oldFile, oldVersion := tscFile, tscVersionOutput
+	t.Cleanup(func() { tscFile, tscVersionOutput = oldFile, oldVersion })
+	key := "a"
+	tscFile = func() (string, bool) { return key, true }
+	tscVersionOutput = func() (string, error) { runs++; return "Version 7.0.2", nil }
+
+	tscIsNative()
+	tscIsNative()
+	if runs != 1 {
+		t.Errorf("tsc --version ran %d times for one installation, want 1", runs)
+	}
+	key = "b" // installed again
+	tscIsNative()
+	if runs != 2 {
+		t.Errorf("tsc --version ran %d times after installing again, want 2", runs)
 	}
 }
 
