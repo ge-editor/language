@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 
+	"github.com/ge-editor/editorleaf/embed"
 	"github.com/ge-editor/editorleaf/highlight"
 	"github.com/ge-editor/editorleaf/syntax"
 )
@@ -13,6 +14,11 @@ func init() {
 	syntax.RegisterFolder("org", Folds)
 	syntax.RegisterStartupFolder("org", StartupFolds)
 	syntax.RegisterConcealer("org", ConcealLinks)
+	// The inline images ("[[file:a.png]]" alone on a row) are shown in the
+	// editor (see editorleaf/embed).
+	embed.RegisterDetector("org", embed.OrgImage)
+	// Their width: "#+ATTR_ORG: :width 300" above the link.
+	embed.RegisterAttributes("org", embed.OrgAttributes)
 }
 
 // parser is the syntax.Parser of Org. An edit parses the whole text again:
