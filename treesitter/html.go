@@ -13,10 +13,10 @@
 //   - The colors are looked up as "html."+kind in theme.CodeColors. The
 //     grammar names its punctuation "<", ">" and "=", which are operators in
 //     Go and JavaScript: the plain names would color them there too.
-//   - The code of a <script> element is colored as JavaScript: the grammar
-//     leaves it as one raw_text node, which is parsed again with the
-//     JavaScript grammar (htmlParser.scriptSpans). A <style> element stays
-//     uncolored: there is no CSS grammar here.
+//   - The code of a <script> element is colored as JavaScript, and the one
+//     of a <style> element as CSS: the grammar leaves it as one raw_text
+//     node, which is parsed again with the grammar of the language
+//     (htmlParser.embeddedSpans).
 //
 // Sticky Scroll keeps the first row of the elements on screen, and the
 // elements fold (syntax.FoldsFromOutline).
@@ -60,9 +60,11 @@ type htmlParser struct {
 
 	outline []syntax.Scope // Sticky Scroll regions; see Outline
 
-	// js parses the code of the <script> elements (created on the first
-	// one). Each script is parsed whole: they are small.
-	js syntax.Parser
+	// js parses the code of the <script> elements, css the one of the
+	// <style> elements (each created on the first one). Each element is
+	// parsed whole: they are small.
+	js  syntax.Parser
+	css syntax.Parser
 }
 
 // htmlScopes are the HTML nodes whose first row Sticky Scroll keeps on
@@ -122,9 +124,11 @@ func (h *htmlParser) Spans() []highlight.Span { return h.spans }
 
 func (h *htmlParser) Close() {
 	h.replaceTree(nil)
-	if h.js != nil {
-		h.js.Close()
-		h.js = nil
+	for _, p := range []*syntax.Parser{&h.js, &h.css} {
+		if *p != nil {
+			(*p).Close()
+			*p = nil
+		}
 	}
 }
 
@@ -186,9 +190,13 @@ func (h *htmlParser) buildSpans(ctx context.Context, src []byte) []highlight.Spa
 	defer cursor.Close()
 
 	walk(ctx, cursor, func(n *ts.Node) {
-		if n.Kind() == "script_element" {
-			raw = append(raw, h.scriptSpans(ctx, n, src)...)
+		switch n.Kind() {
+		case "script_element":
+			raw = append(raw, h.embeddedSpans(ctx, n, src, isJavaScriptType, &h.js, NewJavaScriptParser)...)
 			return // its tags are colored as the walk goes into them
+		case "style_element":
+			raw = append(raw, h.embeddedSpans(ctx, n, src, isCSSType, &h.css, NewCSSParser)...)
+			return
 		}
 		style, ok := htmlColor(n.Kind())
 		if !ok {
@@ -215,20 +223,23 @@ func nodeSpan(n *ts.Node, style tcell.Style) highlight.Span {
 	}
 }
 
-// scriptSpans colors the code of a <script> element as JavaScript: its
-// raw_text is parsed with the JavaScript grammar, and the spans are moved to
-// where the code is in the file. A script of another type than JavaScript
-// (a template, JSON ...) is left as it is.
-func (h *htmlParser) scriptSpans(ctx context.Context, script *ts.Node, src []byte) []highlight.Span {
+// embeddedSpans colors the code of a <script> or <style> element in its
+// language: its raw_text is parsed with p (created by newParser on the first
+// element), and the spans are moved to where the code is in the file. An
+// element whose type attribute is not of the language (isType: a template,
+// JSON ...) is left as it is.
+func (h *htmlParser) embeddedSpans(ctx context.Context, element *ts.Node, src []byte,
+	isType func(string) bool, p *syntax.Parser, newParser func() syntax.Parser,
+) []highlight.Span {
 	var code *ts.Node
-	for i := uint(0); i < script.ChildCount(); i++ {
-		c := script.Child(i)
+	for i := uint(0); i < element.ChildCount(); i++ {
+		c := element.Child(i)
 		if c == nil {
 			continue
 		}
 		switch c.Kind() {
 		case "start_tag":
-			if !isJavaScriptType(scriptType(c, src)) {
+			if !isType(scriptType(c, src)) {
 				return nil
 			}
 		case "raw_text":
@@ -243,16 +254,16 @@ func (h *htmlParser) scriptSpans(ctx context.Context, script *ts.Node, src []byt
 		return nil
 	}
 
-	if h.js == nil {
-		h.js = NewJavaScriptParser()
+	if *p == nil {
+		*p = newParser()
 	}
-	h.js.Parse(ctx, src[start:end])
+	(*p).Parse(ctx, src[start:end])
 	if ctx.Err() != nil {
 		return nil
 	}
 
 	at := code.StartPosition()
-	spans := h.js.Spans()
+	spans := (*p).Spans()
 	out := make([]highlight.Span, 0, len(spans))
 	for _, s := range spans {
 		s.Start = shiftPos(s.Start, at)
@@ -273,7 +284,7 @@ func shiftPos(p editbuffer.RowsPos, at ts.Point) editbuffer.RowsPos {
 }
 
 // scriptType is the value of the type attribute of the start tag of a
-// script, "" when there is none.
+// script or style, "" when there is none.
 func scriptType(startTag *ts.Node, src []byte) string {
 	for i := uint(0); i < startTag.ChildCount(); i++ {
 		a := startTag.Child(i)
@@ -309,6 +320,16 @@ func nodeText(n *ts.Node, src []byte) string {
 		return ""
 	}
 	return string(src[start:end])
+}
+
+// isCSSType reports whether the type of a style is CSS: none or text/css
+// (the only one browsers apply).
+func isCSSType(t string) bool {
+	t = strings.ToLower(strings.TrimSpace(t))
+	if i := strings.IndexByte(t, ';'); i >= 0 {
+		t = strings.TrimSpace(t[:i])
+	}
+	return t == "" || t == "text/css"
 }
 
 // isJavaScriptType reports whether the type of a script is JavaScript: none,

@@ -86,6 +86,31 @@ func TestHTMLScriptIsJavaScript(t *testing.T) {
 	}
 }
 
+func TestHTMLStyleIsCSS(t *testing.T) {
+	// row 1: "  p { color: red; }" -- p at column 2, color at 6 of the file.
+	src := "<style>\n  p { color: red; }\n</style>\n<style>a{}</style>\n<style type=\"text/x-scss\">p{}</style>\n"
+	spans, _ := htmlSpans(t, src)
+
+	if got, ok := colorAt(spans, 1, 2); !ok || got != theme.CodeColors["css.tag_name"] {
+		t.Errorf("tag of the style: got %v (colored=%v)", got, ok)
+	}
+	if got, ok := colorAt(spans, 1, 6); !ok || got != theme.CodeColors["css.property_name"] {
+		t.Errorf("property of the style: got %v (colored=%v)", got, ok)
+	}
+	// On the row of the start tag: shifted by its columns.
+	if got, ok := colorAt(spans, 3, 7); !ok || got != theme.CodeColors["css.tag_name"] {
+		t.Errorf("a after <style>: got %v (colored=%v)", got, ok)
+	}
+	// The tags of the style are HTML.
+	if got, ok := colorAt(spans, 0, 1); !ok || got != theme.CodeColors["html.tag_name"] {
+		t.Errorf("tag of the style element: got %v (colored=%v)", got, ok)
+	}
+	// Not CSS.
+	if _, ok := colorAt(spans, 4, 26); ok { // p
+		t.Error("a SCSS style is colored as CSS")
+	}
+}
+
 func TestHTMLOutline(t *testing.T) {
 	src := "<html>\n<body>\n<div>\n</div>\n</body>\n</html>\n"
 	_, scopes := htmlSpans(t, src)

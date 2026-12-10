@@ -11,6 +11,8 @@ repos:
       - id: trailing-whitespace
       - id: check-merge-conflict
       - id: check-added-large-files
+        # The parser of the vendored SCSS grammar (language/treesitter/scss).
+        exclude: ^treesitter/scss/parser\.c$
       - id: detect-private-key
 
   - repo: local
