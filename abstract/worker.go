@@ -1,9 +1,7 @@
 package abstract
 
 import (
-	"log"
 	"path/filepath"
-	"reflect"
 	"strings"
 )
 
@@ -11,26 +9,19 @@ import (
 // AbstractWorker implement gecore Mode interface
 // --------------------
 
-/* func NewWorker() lang.Mode {
-	return &Worker{
-		exts: []string{},
-	}
-} */
-
 type Worker struct {
 	exts      []string
 	tabWidth  int
 	isSoftTab bool
 }
 
+// Name must be implemented by every mode that embeds Worker: Worker does not
+// know the name of the mode it is part of.
 func (aw *Worker) Name() string {
-	// Get type name by reflection.
-	typeName := reflect.TypeOf(aw).Elem().Name()
-	log.Fatalf("implements 'Name' method on %s\n", typeName)
-	return typeName
+	panic("abstract.Worker: the mode does not implement Name")
 }
 
-// HasMatchingExtension checks if the given file path matches any of the extensions in GoMode.exts
+// HasMatchingExtension checks if the given file path matches any of the extensions in exts
 func (aw *Worker) HasMatchingExtension(filePath string) bool {
 	ext := strings.ToLower(filepath.Ext(filePath)) // Get the file extension in lowercase
 	for _, validExt := range aw.exts {
@@ -41,10 +32,10 @@ func (aw *Worker) HasMatchingExtension(filePath string) bool {
 	return false
 }
 
-// Format formats source code and restores the cursor position.
-// The cursor position based on byte indices
-func (aw *Worker) Formatting(source []byte /* , cursorRow, cursorCol int */) ([]byte /*  int, int, */, error) {
-	return source /* cursorRow, cursorCol, */, nil
+// Formatting returns source as it is: a mode without a formatter does not
+// change the text.
+func (aw *Worker) Formatting(source []byte) ([]byte, error) {
+	return source, nil
 }
 
 func (aw *Worker) IsFormattingBeforeSave() bool {

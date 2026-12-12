@@ -367,22 +367,6 @@ func lineAt(data []byte, row int) []byte {
 	return bytes.TrimRight(rest, "\r")
 }
 
-// fileColumn converts an LSP position in a file that is not open to ge
-// coordinates by reading the line from disk. If the file cannot be read,
-// the character offset is used as it is (right for ASCII and utf-8).
-func fileColumn(path string, p Position, enc string) Pos {
-	fallback := Pos{Row: int(p.Line), Col: int(p.Character)}
-	if enc == PositionEncodingUTF8 {
-		return fallback
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return fallback
-	}
-	return columnIn(data, p, enc)
-}
-
 // columnIn converts an LSP position in the file content data to ge
 // coordinates. A position past the end of a line is the end of that line,
 // one past the last line is the end of the file.

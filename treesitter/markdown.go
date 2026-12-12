@@ -93,8 +93,6 @@ func (m *markdownParser) Parse(ctx context.Context, src []byte) {
 }
 
 func (m *markdownParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
-	// gelog.Debug("syntax", "Edit", e)
-
 	if m.tree == nil {
 		m.Parse(ctx, src)
 		return
@@ -216,67 +214,5 @@ func (m *markdownParser) buildSpans(ctx context.Context) []highlight.Span {
 		return nil
 	}
 
-	//  gelog.Debug("markdown buildSpans", "raw", len(raw))
-	// return flattenMarkdownSpans(raw)
 	return flattenSpans(raw)
-	// return raw // 試験的に
 }
-
-/*
-func walk(ctx context.Context, cursor *ts.TreeCursor, visit func(*ts.Node)) {
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		visit(cursor.Node())
-
-		if cursor.GotoFirstChild() {
-			continue
-		}
-		for !cursor.GotoNextSibling() {
-			if !cursor.GotoParent() {
-				return
-			}
-		}
-	}
-}
-*/
-
-/*
-func flattenMarkdownSpans(spans []highlight.Span) []highlight.Span {
-	if len(spans) == 0 {
-		return nil
-	}
-
-	less := func(a, b rows.RowsPos) bool {
-		return a.RowIndex < b.RowIndex ||
-			(a.RowIndex == b.RowIndex && a.ColIndex < b.ColIndex)
-	}
-
-	sort.SliceStable(spans, func(i, j int) bool {
-		if spans[i].Start != spans[j].Start {
-			return less(spans[i].Start, spans[j].Start)
-		}
-		return less(spans[j].End, spans[i].End)
-	})
-
-	out := spans[:0:0]
-	for _, s := range spans {
-		if n := len(out); n > 0 {
-			last := &out[n-1]
-			if !less(last.End, s.Start) {
-				if !less(s.End, last.End) {
-					continue
-				}
-				last.End = s.Start
-				if last.Start == last.End {
-					out = out[:n-1]
-				}
-			}
-		}
-		out = append(out, s)
-	}
-
-	return out
-}
-*/

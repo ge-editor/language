@@ -94,7 +94,6 @@ func (g *goParser) updateOutline(ctx context.Context) {
 }
 
 func (g *goParser) Parse(ctx context.Context, src []byte) {
-	// gelog.Debug("[Parse]")
 	g.replaceTree(g.parseWithCancel(ctx, src, nil))
 	if ctx.Err() != nil {
 		return
@@ -108,12 +107,10 @@ func (g *goParser) Parse(ctx context.Context, src []byte) {
 }
 
 func (g *goParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
-	// gelog.Debug("[Edit] 1")
 	if g.tree == nil {
 		g.Parse(ctx, src)
 		return
 	}
-	// gelog.Debug("[Edit] 2")
 
 	g.tree.Edit(&ts.InputEdit{
 		StartByte:      uint(e.StartByte),
@@ -217,26 +214,22 @@ func (g *goParser) parseWithCancel(ctx context.Context, src []byte, old *ts.Tree
 // first (ts.TreeCursor supports seeking to a byte/point range in recent
 // versions) before optimizing further.
 func (g *goParser) buildSpans(ctx context.Context) []highlight.Span {
-	// gelog.Debug("buildSpans")
 	if g.tree == nil {
 		return nil
 	}
 
-	// gelog.Debug("buildSpans 2")
 	var raw []highlight.Span
 	cursor := g.tree.RootNode().Walk()
 	defer cursor.Close()
 
 	walk(ctx, cursor, func(n *ts.Node) {
-		// tree-sitter では package や func は名前付きノードではなく、
-		// 文法中のリテラル文字列から来る匿名ノードです。
-		// 次のような実装だと、これらは全部スキップされます。
-		// - node.IsNamed() が true のノードだけを走査している
-		// -NamedChild / NamedChildCount でたどっている
-		// - ToSexp() の出力を見て判断している(S式には匿名ノードが出ない)
-		// if !n.IsNamed() {
-		// 	return
-		// }
+		// In tree-sitter, keywords such as package and func are not named nodes
+		// but anonymous nodes that come from literal strings in the grammar.
+		// They are all skipped by an implementation that:
+		// - walks only nodes for which node.IsNamed() is true
+		// - traverses with NamedChild / NamedChildCount
+		// - decides from the output of ToSexp() (S-expressions omit anonymous nodes)
+		// So do not filter by IsNamed().
 		style, ok := theme.CodeColors[n.Kind()]
 		if !ok {
 			return

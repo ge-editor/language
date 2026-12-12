@@ -203,13 +203,6 @@ func (c *Client) Capabilities() ServerCapabilities {
 	return c.caps
 }
 
-// ServerName is serverInfo.name, or "" if the server did not send one.
-func (c *Client) ServerName() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.serverName
-}
-
 type initializeParams struct {
 	ProcessID             int               `json:"processId"`
 	ClientInfo            clientInfo        `json:"clientInfo"`

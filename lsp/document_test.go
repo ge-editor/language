@@ -377,4 +377,3 @@ func TestPublishDiagnosticsDropsStaleVersions(t *testing.T) {
 		t.Fatalf("unversioned empty result: %+v", got)
 	}
 }
-

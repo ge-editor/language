@@ -69,9 +69,9 @@ func defaultClientCapabilities() map[string]any {
 			"completion": map[string]any{
 				// Plain text edits only: no snippets, no insert/replace pairs.
 				"completionItem": map[string]any{
-					"snippetSupport":      false,
+					"snippetSupport":       false,
 					"insertReplaceSupport": false,
-					"documentationFormat": []string{"plaintext"},
+					"documentationFormat":  []string{"plaintext"},
 					// The documentation of an item may come later, by
 					// completionItem/resolve (see Manager.ResolveCompletion).
 					"resolveSupport": map[string]any{
@@ -171,10 +171,10 @@ func (s ServerCapabilities) Sync() SyncOptions {
 	return opts
 }
 
-func (s ServerCapabilities) HasHover() bool { return providerEnabled(s.HoverProvider) }
+func (s ServerCapabilities) HasHover() bool      { return providerEnabled(s.HoverProvider) }
 func (s ServerCapabilities) HasDefinition() bool { return providerEnabled(s.DefinitionProvider) }
 func (s ServerCapabilities) HasReferences() bool { return providerEnabled(s.ReferencesProvider) }
-func (s ServerCapabilities) HasRename() bool { return providerEnabled(s.RenameProvider) }
+func (s ServerCapabilities) HasRename() bool     { return providerEnabled(s.RenameProvider) }
 func (s ServerCapabilities) HasCompletion() bool { return providerEnabled(s.CompletionProvider) }
 
 // CompletionOptions returns what completionProvider announces: the
@@ -202,7 +202,9 @@ func (s ServerCapabilities) CompletionOptions() (triggerCharacters []string, res
 	return triggerCharacters, opts.ResolveProvider
 }
 
-func (s ServerCapabilities) HasFormatting() bool { return providerEnabled(s.DocumentFormattingProvider) }
+func (s ServerCapabilities) HasFormatting() bool {
+	return providerEnabled(s.DocumentFormattingProvider)
+}
 
 func (s ServerCapabilities) HasCodeAction() bool { return providerEnabled(s.CodeActionProvider) }
 

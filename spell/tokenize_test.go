@@ -86,11 +86,11 @@ func TestCodeTokens(t *testing.T) {
 		{"HTTPServer", []string{"Server"}},
 
 		// not checked
-		{"ctx err buf tmp idx", nil},                    // 3 letters or fewer
-		{"strconv.Atoi(fmt.Sprintf(args))", nil},       // known terms
-		{"0xDEADBEEF x1 abc123def", nil},               // hex, numbers
-		{"MAX_SIZE HTTP", nil},                         // acronyms
-		{"日本語var := 1", nil},                           // another script
+		{"ctx err buf tmp idx", nil},             // 3 letters or fewer
+		{"strconv.Atoi(fmt.Sprintf(args))", nil}, // known terms
+		{"0xDEADBEEF x1 abc123def", nil},         // hex, numbers
+		{"MAX_SIZE HTTP", nil},                   // acronyms
+		{"日本語var := 1", nil},                     // another script
 		{"func (e *Editor) Recieve() error", []string{"Editor", "Recieve", "error"}},
 	} {
 		if got := codeWords(c.in); !slices.Equal(got, c.want) {

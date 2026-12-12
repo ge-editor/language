@@ -23,7 +23,7 @@ const cacheLimit = 50000
 
 type engine struct {
 	hs       *hunspell
-	aff      string       // the affix file of the language
+	aff      string      // the affix file of the language
 	extras   []*hunspell // the dictionaries of the language mode (LoadMode)
 	lang     string
 	personal string // the file of the personal dictionary

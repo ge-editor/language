@@ -42,12 +42,10 @@ func walk(ctx context.Context, cursor *ts.TreeCursor, visit func(*ts.Node)) {
 // above rarely produces overlapping spans in the first place; this pass
 // is a safety net, not the common case.
 func flattenSpans(spans []highlight.Span) []highlight.Span {
-	// gelog.Debug("flattenSpans")
 	if len(spans) == 0 {
 		return nil
 	}
 
-	// gelog.Debug("flattenSpans 2")
 	less := func(a, b editbuffer.RowsPos) bool {
 		return a.RowIndex < b.RowIndex || (a.RowIndex == b.RowIndex && a.ColIndex < b.ColIndex)
 	}
@@ -82,7 +80,5 @@ func flattenSpans(spans []highlight.Span) []highlight.Span {
 		}
 		out = append(out, s)
 	}
-	// gelog.Debug("flattenSpans out", out)
-	// gelog.Debug("markdown flattenSpans", "out", len(out))
 	return out
 }

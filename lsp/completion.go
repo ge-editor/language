@@ -55,13 +55,6 @@ type CompletionItem struct {
 	raw json.RawMessage // the item as the server sent it, for resolve
 }
 
-// Completion asks for completions at pos. done receives the items, in the
-// server's order of preference, on the UI goroutine, later; an empty result
-// is not an error.
-func (m *Manager) Completion(buf Buffer, pos Pos, done func(items []CompletionItem, err error)) {
-	m.CompletionTriggered(buf, pos, "", done)
-}
-
 // CompletionTriggered is Completion for a completion that the typing of
 // trigger, one of CompletionTriggerCharacters, started (the user did not
 // ask). An empty trigger is Completion.
