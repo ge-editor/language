@@ -100,6 +100,16 @@ type ManagerOptions struct {
 	// at another version the update is stale and must be ignored.
 	OnDiagnostics func(buf Buffer, u DiagnosticsUpdate)
 
+	// OnFileDiagnostics, if set, receives the diagnostics a server published
+	// for a file that is not open (gopls reports every file of the packages
+	// it analyzes), on the UI goroutine. path is the clean absolute path of
+	// the file; the positions are converted against its text on disk. Each
+	// call replaces the file's previous set; nil clears it, which is also
+	// sent when the file is opened (its buffer's diagnostics come through
+	// OnDiagnostics from then on) and when the server that reported it
+	// exits or the Manager is shut down.
+	OnFileDiagnostics func(path string, items []FileDiagnostic)
+
 	// Logf receives server stderr and the Manager's own messages.
 	Logf func(format string, args ...any)
 
@@ -132,8 +142,11 @@ type Manager struct {
 
 	// byURI finds the session of a document for messages that name it by
 	// URI. Unlike the maps above it is read on the servers' read goroutines.
-	uriMu sync.RWMutex
-	byURI map[string]*session
+	// fileDiags are the files not open that have diagnostics (see
+	// file_diagnostics.go), under the same lock.
+	uriMu     sync.RWMutex
+	byURI     map[string]*session
+	fileDiags map[string]fileDiagOwner
 }
 
 // NewManager returns a Manager. Servers and Dispatch are required.
@@ -155,6 +168,8 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		servers:  make(map[string]*server),
 		sessions: make(map[any]*session),
 		byURI:    make(map[string]*session),
+
+		fileDiags: make(map[string]fileDiagOwner),
 	}, nil
 }
 
@@ -206,11 +221,19 @@ func (m *Manager) server(cfg ServerConfig) (*server, error) {
 		}
 	}
 
+	// The notifications are told which server sent them (the encoding of
+	// the positions of a file not open is that server's). The server is set
+	// before Initialize is sent, so before the server can publish anything.
+	var self atomic.Pointer[server]
+	notify := func(method string, params json.RawMessage) {
+		m.notify(self.Load(), method, params)
+	}
+
 	client, err := StartClient(Options{
 		Name:            filepath.Base(cfg.Command),
 		Server:          cfg,
 		RootPath:        m.opts.RootPath,
-		Handler:         Handler{Request: m.opts.Handler.Request, Notification: m.notify},
+		Handler:         Handler{Request: m.opts.Handler.Request, Notification: notify},
 		Logf:            m.opts.Logf,
 		ShutdownTimeout: m.opts.ShutdownTimeout,
 	})
@@ -219,6 +242,7 @@ func (m *Manager) server(cfg ServerConfig) (*server, error) {
 	}
 
 	srv := &server{key: key, client: client, ready: make(chan struct{})}
+	self.Store(srv)
 	m.servers[key] = srv
 
 	go func() {
@@ -241,6 +265,7 @@ func (m *Manager) server(cfg ServerConfig) (*server, error) {
 		// A server that goes away by itself is told (Shutdown sets
 		// stopping first).
 		<-client.Done()
+		m.forgetFileDiagnostics(key)
 		if !m.stopping.Load() {
 			m.logf("lsp: %s exited unexpectedly", cfg.Command)
 			m.reportServerError(cfg.Command, errors.New("the server exited unexpectedly"))
@@ -282,9 +307,10 @@ func (m *Manager) ServerState(cfg ServerConfig) string {
 }
 
 // notify handles server notifications on the server's read goroutine: it
-// routes publishDiagnostics to the session of the document, then passes
-// every message on to the caller's handler.
-func (m *Manager) notify(method string, params json.RawMessage) {
+// routes publishDiagnostics to the session of the document (or, for a file
+// that is not open, to OnFileDiagnostics), then passes every message on to
+// the caller's handler. srv is the server that sent the message.
+func (m *Manager) notify(srv *server, method string, params json.RawMessage) {
 	if method == "textDocument/publishDiagnostics" {
 		p, err := parsePublishDiagnostics(params)
 		if err != nil {
@@ -295,6 +321,8 @@ func (m *Manager) notify(method string, params json.RawMessage) {
 			m.uriMu.RUnlock()
 			if s != nil {
 				s.q.push(event{diag: p})
+			} else {
+				m.fileDiagnostics(srv, p)
 			}
 		}
 	}
@@ -365,7 +393,13 @@ func (m *Manager) Open(buf Buffer, languageID string) error {
 	m.sessions[key] = s
 	m.uriMu.Lock()
 	m.byURI[s.uri] = s
+	owner, hadFileDiags := m.fileDiags[s.uri]
+	delete(m.fileDiags, s.uri)
 	m.uriMu.Unlock()
+	if hadFileDiags && m.opts.OnFileDiagnostics != nil {
+		// The session is the source from now on (OnDiagnostics).
+		m.dispatchFileDiagnostics(owner.path, nil)
+	}
 
 	go s.run()
 	return nil
@@ -394,6 +428,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	}
 	m.closed = true
 	m.stopping.Store(true)
+	m.forgetFileDiagnostics("")
 
 	sessions := m.sessions
 	m.sessions = make(map[any]*session)
