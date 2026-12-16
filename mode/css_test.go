@@ -61,13 +61,31 @@ func TestCSSLanguageServer(t *testing.T) {
 		if p.LSPLanguageID() != c.id {
 			t.Errorf("%s: LSPLanguageID = %q, want %q", c.m.Name(), p.LSPLanguageID(), c.id)
 		}
-		if cfg := p.LSPServer(); cfg.Command != "vscode-css-language-server" {
+		cfg := p.LSPServer()
+		if cfg.Command != "vscode-css-language-server" {
 			t.Errorf("%s: LSPServer = %+v", c.m.Name(), cfg)
+		}
+		// Without it the server does not format (ESC x lsp-format, on save).
+		if o, _ := cfg.InitializationOptions.(map[string]any); o["provideFormatter"] != true {
+			t.Errorf("%s: InitializationOptions = %v, want provideFormatter", c.m.Name(), cfg.InitializationOptions)
 		}
 	}
 	cmds := NewSCSSMode().(lang.TerminalCommandProvider).TerminalCommands()
 	if len(cmds) != 1 || cmds[0].Name != "scss-install-tools" {
 		t.Errorf("SCSS commands = %+v", cmds)
+	}
+}
+
+func TestCSSFormatOnSave(t *testing.T) {
+	for _, m := range []lang.Mode{NewCSSMode(), NewSCSSMode()} {
+		f, ok := m.(lang.LanguageServerFormatter)
+		if !ok || !f.FormatOnSaveWithLanguageServer() {
+			t.Errorf("%s is not formatted by the language server on save", m.Name())
+		}
+		// Not by Formatting: EditBuffer.Save must not wait for it.
+		if m.IsFormattingBeforeSave() {
+			t.Errorf("%s: IsFormattingBeforeSave", m.Name())
+		}
 	}
 }
 

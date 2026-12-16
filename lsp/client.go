@@ -22,6 +22,11 @@ type ServerConfig struct {
 	Args    []string
 	Env     []string // appended to os.Environ()
 	Dir     string   // working directory; defaults to Options.RootPath
+
+	// InitializationOptions is sent with initialize (Options.
+	// InitializationOptions). Some servers keep features off without it:
+	// vscode-css-language-server formats only with {"provideFormatter": true}.
+	InitializationOptions any
 }
 
 // Options configures one Client.

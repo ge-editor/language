@@ -236,6 +236,9 @@ func (m *Manager) server(cfg ServerConfig) (*server, error) {
 		Handler:         Handler{Request: m.opts.Handler.Request, Notification: notify},
 		Logf:            m.opts.Logf,
 		ShutdownTimeout: m.opts.ShutdownTimeout,
+
+		// Passed through as it is (some servers need it, see ServerConfig).
+		InitializationOptions: cfg.InitializationOptions,
 	})
 	if err != nil {
 		return nil, err

@@ -68,9 +68,14 @@ func (cm *CSSMode) LSPLanguageID() string { return cm.languageID }
 
 func (cm *CSSMode) LSPServer() lsp.ServerConfig { return cssServer }
 
+// provideFormatter: the server offers formatting (documentFormatting,
+// ESC x lsp-format and the formatting on save) only when the client asks for
+// it in initialize.
 var cssServer = lsp.ServerConfig{
 	Command: "vscode-css-language-server",
 	Args:    []string{"--stdio"},
+
+	InitializationOptions: map[string]any{"provideFormatter": true},
 }
 
 // cssTools are the npm packages of the language server, as the arguments of
@@ -135,14 +140,23 @@ func (cm *CSSMode) HasMatchingExtension(filePath string) bool {
 }
 
 // Formatting: there is no formatter in the editor itself, so the source is
-// returned as it is and the buffer is not formatted before saving. The
-// language server formats on request (ESC x lsp-format).
+// returned as it is. The buffer is formatted by the language server before
+// it is saved instead (FormatOnSaveWithLanguageServer).
 func (cm *CSSMode) Formatting(source []byte) ([]byte, error) {
 	return source, nil
 }
 
+// IsFormattingBeforeSave: false, as the formatting before saving is not done
+// by Formatting but by the language server (FormatOnSaveWithLanguageServer).
 func (cm *CSSMode) IsFormattingBeforeSave() bool {
 	return false
+}
+
+// FormatOnSaveWithLanguageServer implements lang.LanguageServerFormatter:
+// vscode-css-language-server formats the buffer (as ESC x lsp-format does)
+// before C-x C-s saves it. Without the server the buffer is saved as it is.
+func (cm *CSSMode) FormatOnSaveWithLanguageServer() bool {
+	return true
 }
 
 func (cm *CSSMode) GetDefaultTabWidth() int {
