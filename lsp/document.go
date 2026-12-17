@@ -171,6 +171,27 @@ type DidChangeParams struct {
 	ContentChanges []ContentChange                 `json:"contentChanges"`
 }
 
+// appendDidChange adds the changes of p to batch (nil: none yet) and
+// returns it, with the version of p.
+//
+// A change without a range is the whole text (a server that syncs the full
+// text gets only such changes), and it makes every earlier change of the
+// batch useless: they are dropped, so that a burst of changes sends the text
+// once, not once per change.
+func appendDidChange(batch, p *DidChangeParams) *DidChangeParams {
+	if batch == nil {
+		batch = &DidChangeParams{}
+	}
+	batch.TextDocument = p.TextDocument
+	for _, c := range p.ContentChanges {
+		if c.Range == nil {
+			batch.ContentChanges = batch.ContentChanges[:0]
+		}
+		batch.ContentChanges = append(batch.ContentChanges, c)
+	}
+	return batch
+}
+
 type DidSaveParams struct {
 	TextDocument TextDocumentIdentifier `json:"textDocument"`
 	Text         *string                `json:"text,omitempty"`

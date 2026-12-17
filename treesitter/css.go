@@ -66,24 +66,14 @@ func NewSCSSParser() syntax.Parser {
 }
 
 func newCSSFamilyParser(lang *ts.Language, name string, scopes func(*ts.Node) bool) *cssParser {
-	p := ts.NewParser()
-	if err := p.SetLanguage(lang); err != nil {
-		// See NewGoParser: only a packaging mistake can make this fail.
-		panic("treesitter: SetLanguage(" + name + ") failed: " + err.Error())
-	}
-	return &cssParser{lang: lang, name: name, scopes: scopes, parser: p}
+	c := &cssParser{}
+	c.init(lang, name, scopes, c.buildSpans)
+	return c
 }
 
-type cssParser struct {
-	lang   *ts.Language
-	name   string              // of the grammar, for messages
-	scopes func(*ts.Node) bool // the nodes of Sticky Scroll
-	parser *ts.Parser
-	tree   *ts.Tree // nil until the first Parse
-	spans  []highlight.Span
-
-	outline []syntax.Scope // Sticky Scroll regions; see Outline
-}
+// cssParser colors CSS and SCSS by the kinds of the nodes (buildSpans); the
+// rest is tsParser.
+type cssParser struct{ tsParser }
 
 // withBlock accepts the nodes of kinds that have a block: an at-rule is a
 // scope where it has one (@font-face { ... }), not where it ends with a
@@ -118,100 +108,6 @@ var scssScopes = anyOf(
 	cssScopes,
 	kindIn("mixin_statement", "function_statement", "at_root_statement"),
 )
-
-// Outline implements syntax.OutlineProvider.
-func (c *cssParser) Outline() []syntax.Scope { return c.outline }
-
-func (c *cssParser) updateOutline(ctx context.Context) {
-	if o := buildOutline(ctx, c.tree, c.scopes); ctx.Err() == nil {
-		c.outline = o
-	}
-}
-
-func (c *cssParser) Parse(ctx context.Context, src []byte) {
-	c.replaceTree(c.parseWithCancel(ctx, src, nil))
-	if ctx.Err() != nil {
-		return
-	}
-	spans := c.buildSpans(ctx, src)
-	if ctx.Err() != nil {
-		return
-	}
-	c.spans = spans
-	c.updateOutline(ctx)
-}
-
-func (c *cssParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
-	if c.tree == nil {
-		c.Parse(ctx, src)
-		return
-	}
-
-	c.tree.Edit(&ts.InputEdit{
-		StartByte:      uint(e.StartByte),
-		OldEndByte:     uint(e.OldEndByte),
-		NewEndByte:     uint(e.NewEndByte),
-		StartPosition:  ts.Point{Row: uint(e.StartRow), Column: uint(e.StartCol)},
-		OldEndPosition: ts.Point{Row: uint(e.OldEndRow), Column: uint(e.OldEndCol)},
-		NewEndPosition: ts.Point{Row: uint(e.NewEndRow), Column: uint(e.NewEndCol)},
-	})
-
-	c.replaceTree(c.parseWithCancel(ctx, src, c.tree))
-	if ctx.Err() != nil {
-		return
-	}
-	spans := c.buildSpans(ctx, src)
-	if ctx.Err() != nil {
-		return
-	}
-	c.spans = spans
-	c.updateOutline(ctx)
-}
-
-func (c *cssParser) Spans() []highlight.Span { return c.spans }
-
-func (c *cssParser) Close() {
-	c.replaceTree(nil)
-}
-
-// replaceTree installs next as c.tree, closing whatever was there before
-// (see goParser.replaceTree).
-func (c *cssParser) replaceTree(next *ts.Tree) {
-	if c.tree != nil && c.tree != next {
-		c.tree.Close()
-	}
-	c.tree = next
-}
-
-// parseWithCancel parses src, aborting early if ctx is done before the parse
-// finishes (see goParser.parseWithCancel). A minified style sheet is one
-// long row: it is cancelled and parsed again like any other file.
-func (c *cssParser) parseWithCancel(ctx context.Context, src []byte, old *ts.Tree) *ts.Tree {
-	read := func(offset int, _ ts.Point) []byte {
-		if offset < 0 || offset >= len(src) {
-			return nil
-		}
-		return src[offset:]
-	}
-
-	t := c.parser.ParseWithOptions(read, old, &ts.ParseOptions{
-		ProgressCallback: func(_ ts.ParseState) bool {
-			select {
-			case <-ctx.Done():
-				return true // ask tree-sitter to stop
-			default:
-				return false
-			}
-		},
-	})
-	if t == nil {
-		// Cancelled (or failed): replace the parser (see
-		// recoverAfterCancel), and keep the tree we have.
-		c.parser = recoverAfterCancel(c.parser, c.lang, c.name)
-		return old
-	}
-	return t
-}
 
 // cssColor is the color of a CSS or SCSS node kind ("css."+kind in
 // theme.CodeColors).

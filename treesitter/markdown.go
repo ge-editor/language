@@ -35,22 +35,14 @@ func init() {
 // by inline nodes in the block tree, so this parser intentionally follows
 // the same single-tree traversal model as the Go parser.
 func NewMarkdownParser() syntax.Parser {
-	lang := ts.NewLanguage(tsmd.Language())
-	p := ts.NewParser()
-	if err := p.SetLanguage(lang); err != nil {
-		panic("treesitter: SetLanguage(markdown) failed: " + err.Error())
-	}
-	return &markdownParser{lang: lang, parser: p}
+	m := &markdownParser{}
+	m.init(ts.NewLanguage(tsmd.Language()), "markdown", markdownScope, m.buildSpans)
+	return m
 }
 
-type markdownParser struct {
-	lang   *ts.Language
-	parser *ts.Parser
-	tree   *ts.Tree
-	spans  []highlight.Span
-
-	outline []syntax.Scope // Sticky Scroll regions; see Outline
-}
+// markdownParser colors Markdown by the kinds of the nodes (buildSpans);
+// the rest is tsParser.
+type markdownParser struct{ tsParser }
 
 // markdownScope accepts a section that starts with a heading. A section is
 // the heading and everything up to the next heading of the same or a higher
@@ -69,114 +61,13 @@ func markdownScope(n *ts.Node) bool {
 	return k == "atx_heading" || k == "setext_heading"
 }
 
-// Outline implements syntax.OutlineProvider.
-func (m *markdownParser) Outline() []syntax.Scope { return m.outline }
-
-func (m *markdownParser) updateOutline(ctx context.Context) {
-	if o := buildOutline(ctx, m.tree, markdownScope); ctx.Err() == nil {
-		m.outline = o
-	}
-}
-
-func (m *markdownParser) Parse(ctx context.Context, src []byte) {
-	m.replaceTree(m.parseWithCancel(ctx, src, nil))
-	if ctx.Err() != nil {
-		return
-	}
-
-	spans := m.buildSpans(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	m.spans = spans
-	m.updateOutline(ctx)
-}
-
-func (m *markdownParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
-	if m.tree == nil {
-		m.Parse(ctx, src)
-		return
-	}
-
-	m.tree.Edit(&ts.InputEdit{
-		StartByte:      uint(e.StartByte),
-		OldEndByte:     uint(e.OldEndByte),
-		NewEndByte:     uint(e.NewEndByte),
-		StartPosition:  ts.Point{Row: uint(e.StartRow), Column: uint(e.StartCol)},
-		OldEndPosition: ts.Point{Row: uint(e.OldEndRow), Column: uint(e.OldEndCol)},
-		NewEndPosition: ts.Point{Row: uint(e.NewEndRow), Column: uint(e.NewEndCol)},
-	})
-
-	m.replaceTree(m.parseWithCancel(ctx, src, m.tree))
-	if ctx.Err() != nil {
-		return
-	}
-
-	spans := m.buildSpans(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	m.spans = spans
-	m.updateOutline(ctx)
-}
-
-func (m *markdownParser) Spans() []highlight.Span {
-	return m.spans
-}
-
-func (m *markdownParser) Close() {
-	m.replaceTree(nil)
-}
-
-func (m *markdownParser) replaceTree(next *ts.Tree) {
-	if m.tree != nil && m.tree != next {
-		m.tree.Close()
-	}
-	m.tree = next
-}
-
-func (m *markdownParser) parseWithCancel(
-	ctx context.Context,
-	src []byte,
-	old *ts.Tree,
-) *ts.Tree {
-	read := func(offset int, _ ts.Point) []byte {
-		if offset < 0 || offset >= len(src) {
-			return nil
-		}
-		return src[offset:]
-	}
-
-	t := m.parser.ParseWithOptions(read, old, &ts.ParseOptions{
-		ProgressCallback: func(_ ts.ParseState) bool {
-			select {
-			case <-ctx.Done():
-				return true
-			default:
-				return false
-			}
-		},
-	})
-
-	if t == nil {
-		// Cancelled (or failed). tree-sitter would resume this parse on the
-		// next call, and Reset() is not enough to make the parser safe to
-		// reuse (it can abort the process, see recoverAfterCancel). Replace
-		// the parser so the next parse starts fresh from the edited old
-		// tree and the new source.
-		m.parser = recoverAfterCancel(m.parser, m.lang, "markdown")
-		return old
-	}
-	return t
-}
-
 // buildSpans walks the Markdown syntax tree and maps node kinds to
 // theme.CodeColors. Only node kinds already present in the theme are emitted.
 //
 // This deliberately does not introduce a Markdown-specific color vocabulary.
 // It lets the existing theme decide which Markdown node types should be
 // visible, while preserving the same syntax.Parser contract as the Go parser.
-func (m *markdownParser) buildSpans(ctx context.Context) []highlight.Span {
+func (m *markdownParser) buildSpans(ctx context.Context, _ []byte) []highlight.Span {
 	if m.tree == nil {
 		return nil
 	}

@@ -44,24 +44,14 @@ func NewJavaScriptParser() syntax.Parser {
 // walk and coloring with another grammar. name labels a failure; scopes are
 // the nodes of Sticky Scroll.
 func newJavaScriptFamilyParser(lang *ts.Language, name string, scopes func(*ts.Node) bool) *javaScriptParser {
-	p := ts.NewParser()
-	if err := p.SetLanguage(lang); err != nil {
-		// See NewGoParser: only a packaging mistake can make this fail.
-		panic("treesitter: SetLanguage(" + name + ") failed: " + err.Error())
-	}
-	return &javaScriptParser{lang: lang, name: name, scopes: scopes, parser: p}
+	j := &javaScriptParser{}
+	j.init(lang, name, scopes, j.buildSpans)
+	return j
 }
 
-type javaScriptParser struct {
-	lang   *ts.Language
-	name   string              // of the grammar, for messages
-	scopes func(*ts.Node) bool // the nodes of Sticky Scroll
-	parser *ts.Parser
-	tree   *ts.Tree // nil until the first Parse
-	spans  []highlight.Span
-
-	outline []syntax.Scope // Sticky Scroll regions; see Outline
-}
+// javaScriptParser colors JavaScript, TypeScript and TSX by the kinds of
+// the nodes (buildSpans); the rest is tsParser.
+type javaScriptParser struct{ tsParser }
 
 // javaScriptScopes are the JavaScript nodes whose first row Sticky Scroll
 // keeps on screen: functions, classes and methods. Arrow functions and
@@ -72,99 +62,6 @@ var javaScriptScopes = kindIn(
 	"class_declaration",
 	"method_definition",
 )
-
-// Outline implements syntax.OutlineProvider.
-func (j *javaScriptParser) Outline() []syntax.Scope { return j.outline }
-
-func (j *javaScriptParser) updateOutline(ctx context.Context) {
-	if o := buildOutline(ctx, j.tree, j.scopes); ctx.Err() == nil {
-		j.outline = o
-	}
-}
-
-func (j *javaScriptParser) Parse(ctx context.Context, src []byte) {
-	j.replaceTree(j.parseWithCancel(ctx, src, nil))
-	if ctx.Err() != nil {
-		return
-	}
-	spans := j.buildSpans(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	j.spans = spans
-	j.updateOutline(ctx)
-}
-
-func (j *javaScriptParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
-	if j.tree == nil {
-		j.Parse(ctx, src)
-		return
-	}
-
-	j.tree.Edit(&ts.InputEdit{
-		StartByte:      uint(e.StartByte),
-		OldEndByte:     uint(e.OldEndByte),
-		NewEndByte:     uint(e.NewEndByte),
-		StartPosition:  ts.Point{Row: uint(e.StartRow), Column: uint(e.StartCol)},
-		OldEndPosition: ts.Point{Row: uint(e.OldEndRow), Column: uint(e.OldEndCol)},
-		NewEndPosition: ts.Point{Row: uint(e.NewEndRow), Column: uint(e.NewEndCol)},
-	})
-
-	j.replaceTree(j.parseWithCancel(ctx, src, j.tree))
-	if ctx.Err() != nil {
-		return
-	}
-	spans := j.buildSpans(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	j.spans = spans
-	j.updateOutline(ctx)
-}
-
-func (j *javaScriptParser) Spans() []highlight.Span { return j.spans }
-
-func (j *javaScriptParser) Close() {
-	j.replaceTree(nil)
-}
-
-// replaceTree installs next as j.tree, closing whatever was there before
-// (see goParser.replaceTree).
-func (j *javaScriptParser) replaceTree(next *ts.Tree) {
-	if j.tree != nil && j.tree != next {
-		j.tree.Close()
-	}
-	j.tree = next
-}
-
-// parseWithCancel parses src, aborting early if ctx is done before the parse
-// finishes (see goParser.parseWithCancel).
-func (j *javaScriptParser) parseWithCancel(ctx context.Context, src []byte, old *ts.Tree) *ts.Tree {
-	read := func(offset int, _ ts.Point) []byte {
-		if offset < 0 || offset >= len(src) {
-			return nil
-		}
-		return src[offset:]
-	}
-
-	t := j.parser.ParseWithOptions(read, old, &ts.ParseOptions{
-		ProgressCallback: func(_ ts.ParseState) bool {
-			select {
-			case <-ctx.Done():
-				return true // ask tree-sitter to stop
-			default:
-				return false
-			}
-		},
-	})
-	if t == nil {
-		// Cancelled (or failed): replace the parser, as the Go parser does
-		// (see recoverAfterCancel), and keep the tree we have.
-		j.parser = recoverAfterCancel(j.parser, j.lang, j.name)
-		return old
-	}
-	return t
-}
 
 // templateStringSpans returns the spans of a template string: its parts
 // outside the ${...} substitutions, each run of them as one span. The code
@@ -210,7 +107,7 @@ func templateStringSpans(n *ts.Node) []highlight.Span {
 // buildSpans walks the whole tree and maps each node's Kind() to a color via
 // theme.CodeColors (see goParser.buildSpans), and then resolves the result
 // into the sorted, non-overlapping form syntax.Parser promises.
-func (j *javaScriptParser) buildSpans(ctx context.Context) []highlight.Span {
+func (j *javaScriptParser) buildSpans(ctx context.Context, _ []byte) []highlight.Span {
 	if j.tree == nil {
 		return nil
 	}

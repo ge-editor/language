@@ -40,23 +40,14 @@ func init() {
 
 // NewPHPParser is a syntax.Factory for PHP.
 func NewPHPParser() syntax.Parser {
-	lang := ts.NewLanguage(tsphp.LanguagePHP())
-	p := ts.NewParser()
-	if err := p.SetLanguage(lang); err != nil {
-		// See NewGoParser: only a packaging mistake can make this fail.
-		panic("treesitter: SetLanguage(php) failed: " + err.Error())
-	}
-	return &phpParser{lang: lang, parser: p}
+	p := &phpParser{}
+	p.init(ts.NewLanguage(tsphp.LanguagePHP()), "php", phpScopes, p.buildSpans)
+	return p
 }
 
-type phpParser struct {
-	lang   *ts.Language
-	parser *ts.Parser
-	tree   *ts.Tree // nil until the first Parse
-	spans  []highlight.Span
-
-	outline []syntax.Scope // Sticky Scroll regions; see Outline
-}
+// phpParser colors PHP by the kinds of the nodes (buildSpans); the rest is
+// tsParser.
+type phpParser struct{ tsParser }
 
 // phpScopes are the PHP nodes whose first row Sticky Scroll keeps on screen:
 // functions, classes and the like, their methods, and a namespace with a
@@ -73,99 +64,6 @@ var phpScopes = anyOf(
 	),
 	withBody("namespace_definition"),
 )
-
-// Outline implements syntax.OutlineProvider.
-func (p *phpParser) Outline() []syntax.Scope { return p.outline }
-
-func (p *phpParser) updateOutline(ctx context.Context) {
-	if o := buildOutline(ctx, p.tree, phpScopes); ctx.Err() == nil {
-		p.outline = o
-	}
-}
-
-func (p *phpParser) Parse(ctx context.Context, src []byte) {
-	p.replaceTree(p.parseWithCancel(ctx, src, nil))
-	if ctx.Err() != nil {
-		return
-	}
-	spans := p.buildSpans(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	p.spans = spans
-	p.updateOutline(ctx)
-}
-
-func (p *phpParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
-	if p.tree == nil {
-		p.Parse(ctx, src)
-		return
-	}
-
-	p.tree.Edit(&ts.InputEdit{
-		StartByte:      uint(e.StartByte),
-		OldEndByte:     uint(e.OldEndByte),
-		NewEndByte:     uint(e.NewEndByte),
-		StartPosition:  ts.Point{Row: uint(e.StartRow), Column: uint(e.StartCol)},
-		OldEndPosition: ts.Point{Row: uint(e.OldEndRow), Column: uint(e.OldEndCol)},
-		NewEndPosition: ts.Point{Row: uint(e.NewEndRow), Column: uint(e.NewEndCol)},
-	})
-
-	p.replaceTree(p.parseWithCancel(ctx, src, p.tree))
-	if ctx.Err() != nil {
-		return
-	}
-	spans := p.buildSpans(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	p.spans = spans
-	p.updateOutline(ctx)
-}
-
-func (p *phpParser) Spans() []highlight.Span { return p.spans }
-
-func (p *phpParser) Close() {
-	p.replaceTree(nil)
-}
-
-// replaceTree installs next as p.tree, closing whatever was there before
-// (see goParser.replaceTree).
-func (p *phpParser) replaceTree(next *ts.Tree) {
-	if p.tree != nil && p.tree != next {
-		p.tree.Close()
-	}
-	p.tree = next
-}
-
-// parseWithCancel parses src, aborting early if ctx is done before the parse
-// finishes (see goParser.parseWithCancel).
-func (p *phpParser) parseWithCancel(ctx context.Context, src []byte, old *ts.Tree) *ts.Tree {
-	read := func(offset int, _ ts.Point) []byte {
-		if offset < 0 || offset >= len(src) {
-			return nil
-		}
-		return src[offset:]
-	}
-
-	t := p.parser.ParseWithOptions(read, old, &ts.ParseOptions{
-		ProgressCallback: func(_ ts.ParseState) bool {
-			select {
-			case <-ctx.Done():
-				return true // ask tree-sitter to stop
-			default:
-				return false
-			}
-		},
-	})
-	if t == nil {
-		// Cancelled (or failed): replace the parser (see
-		// recoverAfterCancel), and keep the tree we have.
-		p.parser = recoverAfterCancel(p.parser, p.lang, "php")
-		return old
-	}
-	return t
-}
 
 // phpInterpolated are the strings that have code inside them: their parts
 // are colored by stringPartSpans.
@@ -242,7 +140,7 @@ func stringPartSpans(n *ts.Node) []highlight.Span {
 // ("php."+kind), colors the text of the interpolated strings part by part,
 // and then resolves the result into the sorted, non-overlapping form
 // syntax.Parser promises.
-func (p *phpParser) buildSpans(ctx context.Context) []highlight.Span {
+func (p *phpParser) buildSpans(ctx context.Context, _ []byte) []highlight.Span {
 	if p.tree == nil {
 		return nil
 	}

@@ -426,8 +426,18 @@ func (m *Manager) Close(buf Buffer) {
 // ShutdownTimeout). It returns when all processes are gone or ctx ends.
 // The Manager cannot be used afterwards. Calling it again is a no-op.
 func (m *Manager) Shutdown(ctx context.Context) error {
+	return m.StartShutdown()(ctx)
+}
+
+// StartShutdown does what Shutdown does without waiting: the Manager is
+// closed and its documents are closed when it returns, and the function it
+// returns waits for the documents and the servers as Shutdown does. That
+// function may be called on any goroutine (the Manager itself is not used
+// again), so that the caller need not wait for slow servers: closing a
+// workspace does not hold the UI.
+func (m *Manager) StartShutdown() func(ctx context.Context) error {
 	if m.closed {
-		return nil
+		return func(context.Context) error { return nil }
 	}
 	m.closed = true
 	m.stopping.Store(true)
@@ -438,39 +448,42 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	for _, s := range sessions {
 		s.close()
 	}
-
-	var errs []error
-
-	// Let the sessions send didClose before the servers are told to exit.
-wait:
-	for _, s := range sessions {
-		select {
-		case <-s.done:
-		case <-ctx.Done():
-			errs = append(errs, fmt.Errorf("lsp: closing documents: %w", ctx.Err()))
-			break wait
-		}
-	}
-
-	var (
-		mu sync.Mutex
-		wg sync.WaitGroup
-	)
-	for _, srv := range m.servers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if err := srv.client.Shutdown(ctx); err != nil {
-				mu.Lock()
-				errs = append(errs, err)
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
+	servers := m.servers
 	m.servers = make(map[string]*server)
 
-	return errors.Join(errs...)
+	return func(ctx context.Context) error {
+		var errs []error
+
+		// Let the sessions send didClose before the servers are told to exit.
+	wait:
+		for _, s := range sessions {
+			select {
+			case <-s.done:
+			case <-ctx.Done():
+				errs = append(errs, fmt.Errorf("lsp: closing documents: %w", ctx.Err()))
+				break wait
+			}
+		}
+
+		var (
+			mu sync.Mutex
+			wg sync.WaitGroup
+		)
+		for _, srv := range servers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if err := srv.client.Shutdown(ctx); err != nil {
+					mu.Lock()
+					errs = append(errs, err)
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+
+		return errors.Join(errs...)
+	}
 }
 
 // ---- session: one open document ----
@@ -526,6 +539,8 @@ func (s *session) close() {
 // code that sends this document's notifications, so they leave in order.
 func (s *session) run() {
 	defer close(s.done)
+	// After everything below: what was queued and not run hears back.
+	defer s.q.shut()
 	// However run ends (closed, server died), stop feeding the queue:
 	// otherwise the listener would grow it forever.
 	defer s.m.opts.Dispatch(s.close)
@@ -612,12 +627,7 @@ func (s *session) run() {
 				continue
 			}
 			// Consecutive changes travel in one didChange, in order.
-			if batch == nil {
-				batch = p
-			} else {
-				batch.ContentChanges = append(batch.ContentChanges, p.ContentChanges...)
-				batch.TextDocument = p.TextDocument
-			}
+			batch = appendDidChange(batch, p)
 		}
 		flush()
 	}
@@ -679,14 +689,21 @@ type event struct {
 	// after every change queued before it has been sent. It carries
 	// requests (hover, definition) that need the mirror and the order.
 	run func(doc *Document, client *Client)
+
+	// cancel is called instead of run when the session stops before it
+	// runs the event (or it is pushed after), on whatever goroutine finds
+	// that out. The requests deliver ErrClosed with it, so that the caller
+	// always hears back.
+	cancel func()
 }
 
 // eventQueue is an unbounded queue with a wake-up channel. push never
 // blocks, which the change listener (UI goroutine) requires.
 type eventQueue struct {
-	mu    sync.Mutex
-	items []event
-	wake  chan struct{} // capacity 1
+	mu     sync.Mutex
+	items  []event
+	wake   chan struct{} // capacity 1
+	closed bool          // shut: nothing is run any more
 }
 
 func newEventQueue() *eventQueue {
@@ -695,12 +712,34 @@ func newEventQueue() *eventQueue {
 
 func (q *eventQueue) push(e event) {
 	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		if e.cancel != nil {
+			e.cancel()
+		}
+		return
+	}
 	q.items = append(q.items, e)
 	q.mu.Unlock()
 
 	select {
 	case q.wake <- struct{}{}:
 	default:
+	}
+}
+
+// shut is called when the session goroutine ends: the events that were not
+// run, and those pushed from now on, are canceled.
+func (q *eventQueue) shut() {
+	q.mu.Lock()
+	q.closed = true
+	items := q.items
+	q.items = nil
+	q.mu.Unlock()
+	for _, e := range items {
+		if e.cancel != nil {
+			e.cancel()
+		}
 	}
 }
 

@@ -58,146 +58,18 @@ func init() {
 
 // NewGoParser is a syntax.Factory for Go.
 func NewGoParser() syntax.Parser {
-	lang := ts.NewLanguage(tsgo.Language())
-	p := ts.NewParser()
-	if err := p.SetLanguage(lang); err != nil {
-		// The grammar is fixed and known-good at compile time, so this
-		// can only fail from a packaging mistake (e.g. ABI mismatch
-		// between go-tree-sitter and tree-sitter-go). There is no
-		// sensible per-call fallback, so fail loudly instead of
-		// silently returning a parser that will never produce a tree.
-		panic("treesitter: SetLanguage(go) failed: " + err.Error())
-	}
-	return &goParser{lang: lang, parser: p}
+	g := &goParser{}
+	g.init(ts.NewLanguage(tsgo.Language()), "go", goScopes, g.buildSpans)
+	return g
 }
 
-type goParser struct {
-	lang   *ts.Language
-	parser *ts.Parser
-	tree   *ts.Tree // nil until the first Parse
-	spans  []highlight.Span
-
-	outline []syntax.Scope // Sticky Scroll regions; see Outline
-}
+// goParser colors Go by the kinds of the nodes (buildSpans); the rest is
+// tsParser.
+type goParser struct{ tsParser }
 
 // goScopes are the Go nodes whose first row Sticky Scroll keeps on screen.
 // Function literals and the members of a struct or interface are left out.
 var goScopes = kindIn("function_declaration", "method_declaration", "type_spec")
-
-// Outline implements syntax.OutlineProvider.
-func (g *goParser) Outline() []syntax.Scope { return g.outline }
-
-func (g *goParser) updateOutline(ctx context.Context) {
-	if o := buildOutline(ctx, g.tree, goScopes); ctx.Err() == nil {
-		g.outline = o
-	}
-}
-
-func (g *goParser) Parse(ctx context.Context, src []byte) {
-	g.replaceTree(g.parseWithCancel(ctx, src, nil))
-	if ctx.Err() != nil {
-		return
-	}
-	spans := g.buildSpans(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	g.spans = spans
-	g.updateOutline(ctx)
-}
-
-func (g *goParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
-	if g.tree == nil {
-		g.Parse(ctx, src)
-		return
-	}
-
-	g.tree.Edit(&ts.InputEdit{
-		StartByte:      uint(e.StartByte),
-		OldEndByte:     uint(e.OldEndByte),
-		NewEndByte:     uint(e.NewEndByte),
-		StartPosition:  ts.Point{Row: uint(e.StartRow), Column: uint(e.StartCol)},
-		OldEndPosition: ts.Point{Row: uint(e.OldEndRow), Column: uint(e.OldEndCol)},
-		NewEndPosition: ts.Point{Row: uint(e.NewEndRow), Column: uint(e.NewEndCol)},
-	})
-
-	g.replaceTree(g.parseWithCancel(ctx, src, g.tree))
-	if ctx.Err() != nil {
-		return
-	}
-	spans := g.buildSpans(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	g.spans = spans
-	g.updateOutline(ctx)
-}
-
-func (g *goParser) Spans() []highlight.Span { return g.spans }
-
-func (g *goParser) Close() {
-	g.replaceTree(nil)
-}
-
-// replaceTree installs next as g.tree, closing whatever was there before.
-// old is passed to parseWithCancel as the base for incremental parsing,
-// so it must still be valid when this is called -- do not Close it
-// yourself first.
-func (g *goParser) replaceTree(next *ts.Tree) {
-	if g.tree != nil && g.tree != next {
-		g.tree.Close()
-	}
-	g.tree = next
-}
-
-// parseWithCancel parses src, aborting early if ctx is done before the
-// parse finishes.
-//
-// Confirmed against github.com/tree-sitter/go-tree-sitter v0.25.0
-// (pkg.go.dev): ParseWithOptions takes a read callback
-// (func(int, Point) []byte), not a plain []byte -- Parse(text, oldTree)
-// is the simple, non-cancellable byte-slice method; cancellation is only
-// available through ParseWithOptions + ParseOptions.ProgressCallback,
-// which takes options by pointer and receives ParseState by value
-// (not *ParseState).
-func (g *goParser) parseWithCancel(ctx context.Context, src []byte, old *ts.Tree) *ts.Tree {
-	// tree-sitter reads text through this callback instead of taking
-	// src directly; returning the remainder of src from offset each
-	// time is correct (tree-sitter takes what it needs and calls again
-	// for more), if not maximally efficient. offset is normally 0 when
-	// there is no old tree and otherwise starts near the edited region.
-	read := func(offset int, _ ts.Point) []byte {
-		if offset < 0 || offset >= len(src) {
-			return nil
-		}
-		return src[offset:]
-	}
-
-	t := g.parser.ParseWithOptions(read, old, &ts.ParseOptions{
-		ProgressCallback: func(_ ts.ParseState) bool {
-			select {
-			case <-ctx.Done():
-				return true // ask tree-sitter to stop
-			default:
-				return false
-			}
-		},
-	})
-	if t == nil {
-		// Cancelled (or failed). tree-sitter would resume this parse on the
-		// next call, and Reset() is not enough to make the parser safe to
-		// reuse (it can abort the process, see recoverAfterCancel). Replace
-		// the parser so the next parse starts fresh from the edited old
-		// tree and the new source.
-		g.parser = recoverAfterCancel(g.parser, g.lang, "go")
-
-		// Either genuinely failed, or aborted via ProgressCallback. In
-		// both cases keep whatever tree we already have (old) rather
-		// than losing highlighting entirely; the next edit will retry.
-		return old
-	}
-	return t
-}
 
 // buildSpans walks the whole tree and maps each named node's Kind() to a
 // color via theme.CodeColors, then resolves the result into the sorted,
@@ -213,7 +85,7 @@ func (g *goParser) parseWithCancel(ctx context.Context, src []byte, old *ts.Tree
 // large files, restrict the walk to the currently visible row range
 // first (ts.TreeCursor supports seeking to a byte/point range in recent
 // versions) before optimizing further.
-func (g *goParser) buildSpans(ctx context.Context) []highlight.Span {
+func (g *goParser) buildSpans(ctx context.Context, _ []byte) []highlight.Span {
 	if g.tree == nil {
 		return nil
 	}

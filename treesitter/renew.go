@@ -32,3 +32,14 @@ func recoverAfterCancel(p *ts.Parser, lang *ts.Language, name string) *ts.Parser
 	}
 	return np
 }
+
+// closeParser frees the C parser *p (go-tree-sitter has no finalizer: a
+// parser that is not closed stays in the C heap for as long as ge runs) and
+// clears it, so a second Close does nothing. Called by the Close of every
+// parser, after its tree was closed.
+func closeParser(p **ts.Parser) {
+	if *p != nil {
+		(*p).Close()
+		*p = nil
+	}
+}

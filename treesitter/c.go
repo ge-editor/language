@@ -52,24 +52,14 @@ func NewCppParser() syntax.Parser {
 }
 
 func newCFamilyParser(lang *ts.Language, name string, scopes func(*ts.Node) bool) *cParser {
-	p := ts.NewParser()
-	if err := p.SetLanguage(lang); err != nil {
-		// See NewGoParser: only a packaging mistake can make this fail.
-		panic("treesitter: SetLanguage(" + name + ") failed: " + err.Error())
-	}
-	return &cParser{lang: lang, name: name, scopes: scopes, parser: p}
+	c := &cParser{}
+	c.init(lang, name, scopes, c.buildSpans)
+	return c
 }
 
-type cParser struct {
-	lang   *ts.Language
-	name   string              // of the grammar, for messages
-	scopes func(*ts.Node) bool // the nodes of Sticky Scroll
-	parser *ts.Parser
-	tree   *ts.Tree // nil until the first Parse
-	spans  []highlight.Span
-
-	outline []syntax.Scope // Sticky Scroll regions; see Outline
-}
+// cParser colors C and C++ by the kinds of the nodes (buildSpans); the rest
+// is tsParser.
+type cParser struct{ tsParser }
 
 // withBody accepts the nodes of kinds that have a body: a struct, union,
 // enum or class is a scope where it is defined (struct s { ... }), not where
@@ -109,99 +99,6 @@ func anyOf(fs ...func(*ts.Node) bool) func(*ts.Node) bool {
 	}
 }
 
-// Outline implements syntax.OutlineProvider.
-func (c *cParser) Outline() []syntax.Scope { return c.outline }
-
-func (c *cParser) updateOutline(ctx context.Context) {
-	if o := buildOutline(ctx, c.tree, c.scopes); ctx.Err() == nil {
-		c.outline = o
-	}
-}
-
-func (c *cParser) Parse(ctx context.Context, src []byte) {
-	c.replaceTree(c.parseWithCancel(ctx, src, nil))
-	if ctx.Err() != nil {
-		return
-	}
-	spans := c.buildSpans(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	c.spans = spans
-	c.updateOutline(ctx)
-}
-
-func (c *cParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
-	if c.tree == nil {
-		c.Parse(ctx, src)
-		return
-	}
-
-	c.tree.Edit(&ts.InputEdit{
-		StartByte:      uint(e.StartByte),
-		OldEndByte:     uint(e.OldEndByte),
-		NewEndByte:     uint(e.NewEndByte),
-		StartPosition:  ts.Point{Row: uint(e.StartRow), Column: uint(e.StartCol)},
-		OldEndPosition: ts.Point{Row: uint(e.OldEndRow), Column: uint(e.OldEndCol)},
-		NewEndPosition: ts.Point{Row: uint(e.NewEndRow), Column: uint(e.NewEndCol)},
-	})
-
-	c.replaceTree(c.parseWithCancel(ctx, src, c.tree))
-	if ctx.Err() != nil {
-		return
-	}
-	spans := c.buildSpans(ctx)
-	if ctx.Err() != nil {
-		return
-	}
-	c.spans = spans
-	c.updateOutline(ctx)
-}
-
-func (c *cParser) Spans() []highlight.Span { return c.spans }
-
-func (c *cParser) Close() {
-	c.replaceTree(nil)
-}
-
-// replaceTree installs next as c.tree, closing whatever was there before
-// (see goParser.replaceTree).
-func (c *cParser) replaceTree(next *ts.Tree) {
-	if c.tree != nil && c.tree != next {
-		c.tree.Close()
-	}
-	c.tree = next
-}
-
-// parseWithCancel parses src, aborting early if ctx is done before the parse
-// finishes (see goParser.parseWithCancel).
-func (c *cParser) parseWithCancel(ctx context.Context, src []byte, old *ts.Tree) *ts.Tree {
-	read := func(offset int, _ ts.Point) []byte {
-		if offset < 0 || offset >= len(src) {
-			return nil
-		}
-		return src[offset:]
-	}
-
-	t := c.parser.ParseWithOptions(read, old, &ts.ParseOptions{
-		ProgressCallback: func(_ ts.ParseState) bool {
-			select {
-			case <-ctx.Done():
-				return true // ask tree-sitter to stop
-			default:
-				return false
-			}
-		},
-	})
-	if t == nil {
-		// Cancelled (or failed): replace the parser (see
-		// recoverAfterCancel), and keep the tree we have.
-		c.parser = recoverAfterCancel(c.parser, c.lang, c.name)
-		return old
-	}
-	return t
-}
-
 // cColor is the color of a C or C++ node kind ("c."+kind in
 // theme.CodeColors).
 func cColor(kind string) (tcell.Style, bool) {
@@ -212,7 +109,7 @@ func cColor(kind string) (tcell.Style, bool) {
 // buildSpans walks the whole tree and maps each node's kind to a color (see
 // cColor), and then resolves the result into the sorted, non-overlapping
 // form syntax.Parser promises.
-func (c *cParser) buildSpans(ctx context.Context) []highlight.Span {
+func (c *cParser) buildSpans(ctx context.Context, _ []byte) []highlight.Span {
 	if c.tree == nil {
 		return nil
 	}

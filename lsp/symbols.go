@@ -33,9 +33,11 @@ func (m *Manager) DocumentSymbols(buf Buffer, done func([]Symbol, error)) {
 		done(nil, ErrNotOpen)
 		return
 	}
-	s.q.push(event{run: func(doc *Document, client *Client) {
-		s.documentSymbols(doc, client, done)
-	}})
+	s.q.push(event{
+		cancel: func() { s.m.opts.Dispatch(func() { done(nil, ErrClosed) }) },
+		run: func(doc *Document, client *Client) {
+			s.documentSymbols(doc, client, done)
+		}})
 }
 
 // WorkspaceSymbols asks the server of buf for the symbols of the whole
@@ -46,9 +48,11 @@ func (m *Manager) WorkspaceSymbols(buf Buffer, query string, done func([]Symbol,
 		done(nil, ErrNotOpen)
 		return
 	}
-	s.q.push(event{run: func(doc *Document, client *Client) {
-		s.workspaceSymbols(doc, client, query, done)
-	}})
+	s.q.push(event{
+		cancel: func() { s.m.opts.Dispatch(func() { done(nil, ErrClosed) }) },
+		run: func(doc *Document, client *Client) {
+			s.workspaceSymbols(doc, client, query, done)
+		}})
 }
 
 func (s *session) documentSymbols(doc *Document, client *Client, done func([]Symbol, error)) {
@@ -108,7 +112,7 @@ func (s *session) symbolRequest(client *Client, method string, params any, limit
 			flat = flat[:limit]
 		}
 
-		s.q.push(event{run: func(doc *Document, _ *Client) {
+		s.q.push(event{cancel: func() { fail(ErrClosed) }, run: func(doc *Document, _ *Client) {
 			symbols := convertSymbols(doc, flat)
 			s.m.opts.Dispatch(func() { done(symbols, nil) })
 		}})

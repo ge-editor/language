@@ -18,9 +18,7 @@ func NewFundamental() lang.Mode {
 
 type Fundamental struct {
 	abstract.Worker
-	exts      []string
-	tabWidth  int
-	isSoftTab bool
+	exts []string
 }
 
 func (f *Fundamental) Name() string {

@@ -66,9 +66,11 @@ func (m *Manager) Hover(buf Buffer, pos Pos, done func(text string, err error)) 
 		done("", ErrNotOpen)
 		return
 	}
-	s.q.push(event{run: func(doc *Document, client *Client) {
-		s.hover(doc, client, pos, done)
-	}})
+	s.q.push(event{
+		cancel: func() { s.m.opts.Dispatch(func() { done("", ErrClosed) }) },
+		run: func(doc *Document, client *Client) {
+			s.hover(doc, client, pos, done)
+		}})
 }
 
 // Definition asks where the symbol at pos is defined. done receives the
@@ -79,9 +81,11 @@ func (m *Manager) Definition(buf Buffer, pos Pos, done func(locs []Location, err
 		done(nil, ErrNotOpen)
 		return
 	}
-	s.q.push(event{run: func(doc *Document, client *Client) {
-		s.definition(doc, client, pos, done)
-	}})
+	s.q.push(event{
+		cancel: func() { s.m.opts.Dispatch(func() { done(nil, ErrClosed) }) },
+		run: func(doc *Document, client *Client) {
+			s.definition(doc, client, pos, done)
+		}})
 }
 
 func (m *Manager) session(buf Buffer) *session {
@@ -166,7 +170,7 @@ func (s *session) locationRequest(client *Client, method string, params any, fai
 
 		// Converting needs the mirror, which only the session goroutine
 		// may touch: hand the answer back to it.
-		s.q.push(event{run: func(doc *Document, _ *Client) {
+		s.q.push(event{cancel: func() { fail(ErrClosed) }, run: func(doc *Document, _ *Client) {
 			locs := convertLocations(doc, wire)
 			s.m.opts.Dispatch(func() { done(locs, nil) })
 		}})

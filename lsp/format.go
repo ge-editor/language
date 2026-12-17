@@ -49,9 +49,11 @@ func (m *Manager) Format(buf Buffer, opts FormatOptions, done func(FormatResult,
 		return
 	}
 	version := buf.Version() // what the user is looking at now
-	s.q.push(event{run: func(doc *Document, client *Client) {
-		s.format(doc, client, opts, version, done)
-	}})
+	s.q.push(event{
+		cancel: func() { s.m.opts.Dispatch(func() { done(FormatResult{}, ErrClosed) }) },
+		run: func(doc *Document, client *Client) {
+			s.format(doc, client, opts, version, done)
+		}})
 }
 
 func (s *session) format(doc *Document, client *Client, opts FormatOptions, version uint64, done func(FormatResult, error)) {
@@ -90,7 +92,7 @@ func (s *session) format(doc *Document, client *Client, opts FormatOptions, vers
 			return
 		}
 
-		s.q.push(event{run: func(doc *Document, _ *Client) {
+		s.q.push(event{cancel: func() { fail(ErrClosed) }, run: func(doc *Document, _ *Client) {
 			res, err := formatResult(doc, sent, wire)
 			s.m.opts.Dispatch(func() { done(res, err) })
 		}})

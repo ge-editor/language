@@ -63,9 +63,11 @@ func (m *Manager) CodeActions(buf Buffer, start, end Pos, done func(CodeActionsR
 	}
 
 	versions, barrier := m.syncPoint(s)
-	s.q.push(event{run: func(doc *Document, client *Client) {
-		s.codeActions(doc, client, start, end, barrier, versions, done)
-	}})
+	s.q.push(event{
+		cancel: func() { s.m.opts.Dispatch(func() { done(CodeActionsResult{}, ErrClosed) }) },
+		run: func(doc *Document, client *Client) {
+			s.codeActions(doc, client, start, end, barrier, versions, done)
+		}})
 }
 
 func (s *session) codeActions(doc *Document, client *Client, start, end Pos,

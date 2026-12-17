@@ -21,9 +21,11 @@ func (m *Manager) References(buf Buffer, pos Pos, done func(locs []Location, err
 		done(nil, ErrNotOpen)
 		return
 	}
-	s.q.push(event{run: func(doc *Document, client *Client) {
-		s.references(doc, client, pos, done)
-	}})
+	s.q.push(event{
+		cancel: func() { s.m.opts.Dispatch(func() { done(nil, ErrClosed) }) },
+		run: func(doc *Document, client *Client) {
+			s.references(doc, client, pos, done)
+		}})
 }
 
 func (s *session) references(doc *Document, client *Client, pos Pos, done func([]Location, error)) {

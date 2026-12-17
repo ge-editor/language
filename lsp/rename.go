@@ -82,9 +82,11 @@ func (m *Manager) Rename(buf Buffer, pos Pos, newName string, done func(*Workspa
 
 	versions, barrier := m.syncPoint(s)
 
-	s.q.push(event{run: func(doc *Document, client *Client) {
-		s.rename(doc, client, pos, newName, barrier, versions, done)
-	}})
+	s.q.push(event{
+		cancel: func() { s.m.opts.Dispatch(func() { done(nil, ErrClosed) }) },
+		run: func(doc *Document, client *Client) {
+			s.rename(doc, client, pos, newName, barrier, versions, done)
+		}})
 }
 
 // syncPoint prepares a request that may involve several documents (rename,
@@ -118,7 +120,12 @@ func (m *Manager) syncPoint(s *session) (map[*session]uint64, *sync.WaitGroup) {
 		// first, then runs it: when it fires, the server has that
 		// document's edits.
 		barrier.Add(1)
-		other.q.push(event{run: func(*Document, *Client) { barrier.Done() }})
+		other.q.push(event{
+			// Never run when that session stops first: the barrier
+			// must not wait for it forever.
+			cancel: barrier.Done,
+			run:    func(*Document, *Client) { barrier.Done() },
+		})
 	}
 	return versions, barrier
 }

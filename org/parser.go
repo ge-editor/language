@@ -46,6 +46,13 @@ func (p *parser) Parse(ctx context.Context, src []byte) {
 
 func (p *parser) Edit(ctx context.Context, _ syntax.Edit, src []byte) { p.Parse(ctx, src) }
 
+// ApplyEdit implements syntax.BatchEditor: there is no tree to edit.
+func (p *parser) ApplyEdit(syntax.Edit) {}
+
+// Reparse implements syntax.BatchEditor: a batch of edits is one parse of
+// the whole text, not one per edit.
+func (p *parser) Reparse(ctx context.Context, src []byte) { p.Parse(ctx, src) }
+
 func (p *parser) Spans() []highlight.Span { return p.spans }
 
 // Outline implements syntax.OutlineProvider: the subtrees, for Sticky

@@ -43,22 +43,15 @@ func init() {
 
 // NewHTMLParser is a syntax.Factory for HTML.
 func NewHTMLParser() syntax.Parser {
-	lang := ts.NewLanguage(tshtml.Language())
-	p := ts.NewParser()
-	if err := p.SetLanguage(lang); err != nil {
-		// See NewGoParser: only a packaging mistake can make this fail.
-		panic("treesitter: SetLanguage(html) failed: " + err.Error())
-	}
-	return &htmlParser{lang: lang, parser: p}
+	h := &htmlParser{}
+	h.init(ts.NewLanguage(tshtml.Language()), "html", htmlScopes, h.buildSpans)
+	return h
 }
 
+// htmlParser colors HTML by the kinds of the nodes, and the code of the
+// scripts and styles in their languages (buildSpans); the rest is tsParser.
 type htmlParser struct {
-	lang   *ts.Language
-	parser *ts.Parser
-	tree   *ts.Tree // nil until the first Parse
-	spans  []highlight.Span
-
-	outline []syntax.Scope // Sticky Scroll regions; see Outline
+	tsParser
 
 	// js parses the code of the <script> elements, css the one of the
 	// <style> elements (each created on the first one). Each element is
@@ -71,103 +64,16 @@ type htmlParser struct {
 // screen, and that fold.
 var htmlScopes = kindIn("element", "script_element", "style_element")
 
-// Outline implements syntax.OutlineProvider.
-func (h *htmlParser) Outline() []syntax.Scope { return h.outline }
-
-func (h *htmlParser) updateOutline(ctx context.Context) {
-	if o := buildOutline(ctx, h.tree, htmlScopes); ctx.Err() == nil {
-		h.outline = o
-	}
-}
-
-func (h *htmlParser) Parse(ctx context.Context, src []byte) {
-	h.replaceTree(h.parseWithCancel(ctx, src, nil))
-	if ctx.Err() != nil {
-		return
-	}
-	spans := h.buildSpans(ctx, src)
-	if ctx.Err() != nil {
-		return
-	}
-	h.spans = spans
-	h.updateOutline(ctx)
-}
-
-func (h *htmlParser) Edit(ctx context.Context, e syntax.Edit, src []byte) {
-	if h.tree == nil {
-		h.Parse(ctx, src)
-		return
-	}
-
-	h.tree.Edit(&ts.InputEdit{
-		StartByte:      uint(e.StartByte),
-		OldEndByte:     uint(e.OldEndByte),
-		NewEndByte:     uint(e.NewEndByte),
-		StartPosition:  ts.Point{Row: uint(e.StartRow), Column: uint(e.StartCol)},
-		OldEndPosition: ts.Point{Row: uint(e.OldEndRow), Column: uint(e.OldEndCol)},
-		NewEndPosition: ts.Point{Row: uint(e.NewEndRow), Column: uint(e.NewEndCol)},
-	})
-
-	h.replaceTree(h.parseWithCancel(ctx, src, h.tree))
-	if ctx.Err() != nil {
-		return
-	}
-	spans := h.buildSpans(ctx, src)
-	if ctx.Err() != nil {
-		return
-	}
-	h.spans = spans
-	h.updateOutline(ctx)
-}
-
-func (h *htmlParser) Spans() []highlight.Span { return h.spans }
-
+// Close implements syntax.Parser: the parsers of the scripts and styles
+// are closed too.
 func (h *htmlParser) Close() {
-	h.replaceTree(nil)
+	h.tsParser.Close()
 	for _, p := range []*syntax.Parser{&h.js, &h.css} {
 		if *p != nil {
 			(*p).Close()
 			*p = nil
 		}
 	}
-}
-
-// replaceTree installs next as h.tree, closing whatever was there before
-// (see goParser.replaceTree).
-func (h *htmlParser) replaceTree(next *ts.Tree) {
-	if h.tree != nil && h.tree != next {
-		h.tree.Close()
-	}
-	h.tree = next
-}
-
-// parseWithCancel parses src, aborting early if ctx is done before the parse
-// finishes (see goParser.parseWithCancel).
-func (h *htmlParser) parseWithCancel(ctx context.Context, src []byte, old *ts.Tree) *ts.Tree {
-	read := func(offset int, _ ts.Point) []byte {
-		if offset < 0 || offset >= len(src) {
-			return nil
-		}
-		return src[offset:]
-	}
-
-	t := h.parser.ParseWithOptions(read, old, &ts.ParseOptions{
-		ProgressCallback: func(_ ts.ParseState) bool {
-			select {
-			case <-ctx.Done():
-				return true // ask tree-sitter to stop
-			default:
-				return false
-			}
-		},
-	})
-	if t == nil {
-		// Cancelled (or failed): replace the parser (see
-		// recoverAfterCancel), and keep the tree we have.
-		h.parser = recoverAfterCancel(h.parser, h.lang, "html")
-		return old
-	}
-	return t
 }
 
 // htmlColor is the color of an HTML node kind ("html."+kind in

@@ -64,9 +64,11 @@ func (m *Manager) CompletionTriggered(buf Buffer, pos Pos, trigger string, done 
 		done(nil, ErrNotOpen)
 		return
 	}
-	s.q.push(event{run: func(doc *Document, client *Client) {
-		s.completion(doc, client, pos, trigger, done)
-	}})
+	s.q.push(event{
+		cancel: func() { s.m.opts.Dispatch(func() { done(nil, ErrClosed) }) },
+		run: func(doc *Document, client *Client) {
+			s.completion(doc, client, pos, trigger, done)
+		}})
 }
 
 // CompletionTriggerCharacters returns the characters that start completion
@@ -103,21 +105,23 @@ func (m *Manager) ResolveCompletion(buf Buffer, item CompletionItem, done func(d
 		done("", ErrNotOpen)
 		return
 	}
-	s.q.push(event{run: func(_ *Document, client *Client) {
-		fail := func(err error) { s.m.opts.Dispatch(func() { done("", err) }) }
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
-			defer cancel()
+	s.q.push(event{
+		cancel: func() { s.m.opts.Dispatch(func() { done("", ErrClosed) }) },
+		run: func(_ *Document, client *Client) {
+			fail := func(err error) { s.m.opts.Dispatch(func() { done("", err) }) }
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+				defer cancel()
 
-			var res wireCompletionItem
-			if err := client.Conn().Call(ctx, "completionItem/resolve", item.raw, &res); err != nil {
-				fail(err)
-				return
-			}
-			doc := documentationText(res.Documentation)
-			s.m.opts.Dispatch(func() { done(doc, nil) })
-		}()
-	}})
+				var res wireCompletionItem
+				if err := client.Conn().Call(ctx, "completionItem/resolve", item.raw, &res); err != nil {
+					fail(err)
+					return
+				}
+				doc := documentationText(res.Documentation)
+				s.m.opts.Dispatch(func() { done(doc, nil) })
+			}()
+		}})
 }
 
 // documentationText renders the documentation of an item (string |
@@ -175,7 +179,7 @@ func (s *session) completion(doc *Document, client *Client, pos Pos, trigger str
 
 		// The positions in the answer are converted with the mirror, on
 		// the goroutine that owns it.
-		s.q.push(event{run: func(doc *Document, _ *Client) {
+		s.q.push(event{cancel: func() { fail(ErrClosed) }, run: func(doc *Document, _ *Client) {
 			items := convertCompletion(doc, pos, wire)
 			for i := range items {
 				items[i].Resolvable = resolvable && items[i].Documentation == ""
