@@ -5,8 +5,8 @@ go 1.26.0
 require (
 	github.com/Bitspark/tree-sitter-markdown v0.5.3
 	github.com/gdamore/tcell/v3 v3.6.0
-	github.com/ge-editor/editorleaf v0.9.9
-	github.com/ge-editor/gecore v0.9.7
+	github.com/ge-editor/editorleaf v0.9.10
+	github.com/ge-editor/gecore v0.9.10
 	github.com/ge-editor/theme v0.9.3
 	github.com/ge-editor/utils v0.9.0
 	github.com/tree-sitter/go-tree-sitter v0.25.0
